@@ -65,12 +65,13 @@ type tile struct {
 	used uint64
 }
 type atlas struct {
-	ctx     context.Context
-	route   route
-	offline bool
-	dir     string
-	cache   map[tileKey]*tile
-	tick    uint64
+	measured bool
+	ctx      context.Context
+	route    route
+	offline  bool
+	dir      string
+	cache    map[tileKey]*tile
+	tick     uint64
 }
 
 func decodeTile(data []byte) (*tile, error) {

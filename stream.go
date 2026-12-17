@@ -24,14 +24,37 @@ func (b *shelf) bed(x, z float32) float32 {
 	return mix(h, -20, clamp(max((abs(x)-120)/40, (z-540)/100), 0, 1))
 }
 
-// These clusters extend past the detailed forest over low, flat terrain.
-type stand struct {
-	x, y, z, radius float32
-	color           v3
+// Anchor every sample to a route lattice. Overlapping horizon windows
+// generate identical crowns, even when a saved flight starts mid-window.
+func (a *atlas) distantForest(n int64, seed uint64, plants nursery) ([]gfx.Instance, error) {
+	var out []gfx.Instance
+	for row := -2; row <= 62; row++ {
+		key := n*2 + int64(row)
+		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
+		for col := -32; col <= 32; col++ {
+			x := float32(col*16) + r.between(-5, 5)
+			jitter := r.between(-5, 5)
+			distance := float64(key*16) - float64(jitter)
+			z := -float32(row*16) + jitter
+			scale, angle := r.between(10, 16), r.between(0, tau)
+			color := r.choose(0x255440, 0x32634a, 0x608044, 0x2a6556, 0x487840)
+			h, err := a.height(distance, float64(x))
+			if err != nil {
+				return nil, err
+			}
+			lift := a.relief(float64(x), distance, h)
+			if lift > 54 || h < 1.45 {
+				continue
+			}
+			t := at(v3{x, h + lift + .56*scale, z}).Mul4(yaw(angle)).Mul4(uniform(scale))
+			out = append(out, gfx.Instance{Mesh: plants.stand, Material: plants.standMat, Transform: t, Color: color.Vec4(1)})
+		}
+	}
+	return out, nil
 }
 
 type grove struct {
-	stands             []stand
+	stands             []gfx.Instance
 	shelf              *shelf
 	seascape           bool
 	number             int64
@@ -73,51 +96,19 @@ func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove,
 	if first || n%8 == 0 {
 		// Distant ridges use the same elevations at the native sample spacing.
 		g.horizon = shape("distant ridges", rock)
-		var line [133]v3
-		span, rows := 50, 52
-		if g.samples[0][10] < 110 {
-			g.shelf = new(shelf)
-			span, rows = 66, 116
+		if plants.groupDistant {
+			var err error
+			g.stands, err = a.distantForest(n, l.seed, plants)
+			if err != nil {
+				return nil, err
+			}
 		}
-		for j := range rows {
-			z := float64(j * 40)
-			if g.shelf != nil {
-				z = float64(min(j, 80)*8 + max(0, j-80)*40)
+		if g.samples[0][10] >= 110 {
+			if err := a.mountains(g, start); err != nil {
+				return nil, err
 			}
-			var previous v3
-			for i := range 2*span + 1 {
-				x := float64((i - span) * 40)
-				if g.shelf != nil {
-					u := min(20, max(-20, i-span))
-					x = float64(u*8 + (i-span-u)*40)
-				}
-				h, err := a.height(start+z, x)
-				if err != nil {
-					return nil, err
-				}
-				g.seascape = g.seascape || h < 1.5
-				drop := float32(.75)
-				if g.shelf != nil {
-					if j <= 80 && i >= span-20 && i <= span+20 {
-						g.shelf[j][i-span+20] = h
-						if h > 1.1 && (i+j)%2 == 0 && plants.groupDistant {
-							r := rng(l.seed + uint64(n*4+int64(j))*0x9e3779b97f4a7c15 + uint64(i))
-							g.stands = append(g.stands, stand{float32(x) + r.between(-3, 3), h + r.between(6, 13), -float32(z) + r.between(-3, 3), r.between(7, 12), r.choose(0x245039, 0x336546, 0x557642)})
-						}
-					}
-					drop = mix(.015, .75, clamp((h-2)/30, 0, 1))
-				}
-				p := v3{float32(x), h - float32((x*x+z*z)/(2*radius)) - drop, -float32(z)}
-				if i > 0 && j > 0 {
-					tint := rgb(0x185849)
-					if g.shelf != nil {
-						tint = rgb(0xd7b376)
-					}
-					g.horizon.quad(previous, line[i], p, line[i-1], tint, true)
-				}
-				previous = line[i]
-				line[i] = p
-			}
+		} else if err := a.coastalHorizon(g, start); err != nil {
+			return nil, err
 		}
 	}
 	plants.populate(g, l)
@@ -125,16 +116,20 @@ func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove,
 		// The aggregate represents foliage only. Keep the original tree and
 		// terrain records independent of the view and the active detail level.
 		crowns := make([]gfx.Instance, 0, g.trees)
+		beach := g.samples[0][10] < 110
 		for _, in := range g.far {
-			if in.Mesh == plants.simple || in.Mesh == plants.palmFar {
+			// A beach exposes the bases of palms even at a distance.
+			if beach && (in.Mesh == plants.palmTrunk || in.Mesh == plants.palmFar) {
+				g.grouped = append(g.grouped, in)
+			} else if in.Mesh == plants.simple || in.Mesh == plants.palmFar {
 				crowns = append(crowns, in)
 			}
 		}
-		var err error
-		g.grouped, err = render.ClusterFoliage(crowns, 10, plants.simple, plants.broad)
+		groups, err := render.ClusterFoliage(crowns, 10, plants.simple, plants.broad)
 		if err != nil {
 			return nil, err
 		}
+		g.grouped = append(g.grouped, groups...)
 	}
 	return g, nil
 }
@@ -148,7 +143,7 @@ type region struct {
 const ahead = 7
 
 type stream struct {
-	stands      []stand
+	stands      *render.StaticBatch
 	shelf       *shelf
 	hasSea      bool
 	cancel      context.CancelFunc
@@ -250,6 +245,7 @@ receive:
 		if err != nil {
 			return err
 		}
+		reg.cell.ShadowLOD = true
 		g.ground, g.horizon, g.near, g.far, g.grouped = nil, nil, nil, nil, nil
 		s.active = append(s.active, reg)
 	}
@@ -268,7 +264,12 @@ receive:
 					return err
 				}
 			}
-			s.shelf, s.stands = g.shelf, g.stands
+			stands, err := v.r.NewStaticBatch(g.stands)
+			if err != nil {
+				return err
+			}
+			s.shelf, s.stands = g.shelf, stands
+			g.stands = nil
 			s.hasSea = g.seascape
 			s.horizon, s.horizonBase = g.horizonID, g.number
 			g.horizonID = 0
@@ -293,20 +294,34 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		ridge.Color[3] = float32(math.Mod(d, 10000))
 		p.Instances = append(p.Instances, ridge)
 		shift := float32(d - float64(s.horizonBase*strip))
-		for _, tree := range s.stands {
-			z := tree.z + shift
-			if z > 22 || z < -370 {
-				continue
-			}
-			// Grow the distant silhouette as detailed trees retire. Fade it
-			// before the next 256 m horizon window can replace this one.
-			extent := max((abs(tree.x)-45)/23, (-z-117)/47)
-			size := tree.radius * clamp(min(extent, (370+z)/65), 0, 1)
-			if size < .1 {
-				continue
-			}
-			p.Instances = append(p.Instances, gfx.Instance{Mesh: v.trees.simple, Material: v.trees.broad, Transform: at(v3{tree.x, tree.y, z}).Mul4(uniform(size)), Color: tree.color.Vec4(1)})
+		first := len(p.Instances)
+		if err := v.r.AppendStaticAt(p, s.stands, v3{0, 0, shift}); err != nil {
+			return err
 		}
+		// Only inspect the visible leaves of the spatial index.
+		write := first
+		for i := first; i < len(p.Instances); i++ {
+			in := &p.Instances[i]
+			x, z := abs(in.Transform[12]), -in.Transform[14]
+			near := max((x-47)/32, (z-113)/49)
+			far := min((500-x)/110, (718-z)/125)
+			weight := clamp(min(near, far), 0, 1)
+			if weight <= 0 {
+				continue
+			}
+			in.Color[3] = ridge.Color[3]
+			if weight < 1 {
+				// Taper the outer silhouette into the slope without a
+				// stippled outline against the sky.
+				fade := 1 - weight*weight*(3-2*weight)
+				in.Transform[13] -= in.Transform[5] * 1.65 * fade
+			}
+			if write != i {
+				p.Instances[write] = *in
+			}
+			write++
+		}
+		p.Instances = p.Instances[:write]
 	}
 	var placements [ahead + 2]render.CellPlacement
 	cells := placements[:0]
@@ -324,4 +339,34 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 	}
 	_, err := v.r.AppendCells(p, cells)
 	return err
+}
+
+func (a *atlas) coastalHorizon(g *grove, start float64) error {
+	var line [133]v3
+	g.shelf = new(shelf)
+	tint := rgb(0xd7b376)
+	for j := range 116 {
+		z := float64(min(j, 80)*8 + max(0, j-80)*40)
+		var previous v3
+		for i := range line {
+			u := min(20, max(-20, i-66))
+			x := float64(u*8 + (i-66-u)*40)
+			h, err := a.height(start+z, x)
+			if err != nil {
+				return err
+			}
+			g.seascape = g.seascape || h < 1.5
+			if j <= 80 && i >= 46 && i <= 86 {
+				g.shelf[j][i-46] = h
+			}
+			drop := mix(.015, .75, clamp((h-2)/30, 0, 1))
+			p := v3{float32(x), h + a.relief(x, start+z, h) - float32((x*x+z*z)/(2*radius)) - drop, -float32(z)}
+			if i > 0 && j > 0 {
+				g.horizon.quad(previous, line[i], p, line[i-1], tint, true)
+			}
+			previous = line[i]
+			line[i] = p
+		}
+	}
+	return nil
 }

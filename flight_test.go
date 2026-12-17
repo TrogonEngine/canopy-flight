@@ -150,7 +150,7 @@ func TestCoastalFlight(t *testing.T) {
 	}
 	defer v.stream.close()
 	s := &v.stream
-	if !s.hasSea || s.shelf == nil || len(s.stands) == 0 || s.ground(0, 0) >= 0 || s.ground(-65, 0) <= 0 {
+	if !s.hasSea || s.shelf == nil || s.stands == nil || s.ground(0, 0) >= 0 || s.ground(-65, 0) <= 0 {
 		t.Fatal("expected a wooded beach and offshore starting point")
 	}
 	if s.ground(0, 0) != s.shelf.bed(0, 0) {
@@ -182,7 +182,80 @@ func TestCoastalFlight(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if s.horizonBase != 8 || len(s.stands) == 0 {
+	if s.horizonBase != 8 || s.stands == nil {
 		t.Fatal("failed to refresh coastal horizon")
+	}
+}
+
+func TestMountainRelief(t *testing.T) {
+	a := atlas{route: course(startLat, startLon, 8), offline: true}
+	if a.relief(80, 0, 1100) != 0 || a.relief(-720, 0, 3) != 0 {
+		t.Fatal("relief changed measured corridor or coast")
+	}
+	g := &grove{}
+	if err := a.mountains(g, 0); err != nil {
+		t.Fatal(err)
+	}
+	var high, low float32 = 0, 1e5
+	var steep int
+	for i := 0; i < len(g.horizon.Vertices); i += 12 {
+		v := g.horizon.Vertices[i:]
+		n := v3{v[3], v[4], v[5]}
+		if !(abs(n.Len()-1) < 1e-4) || n[1] <= 0 {
+			t.Fatal("invalid mountain normal")
+		}
+		if n[1] < .75 {
+			steep++
+		}
+		high, low = max(high, v[1]), min(low, v[1])
+	}
+	if high-low < 200 || steep < 200 {
+		t.Fatal("missing elevation or slope variety", high, low, steep)
+	}
+	next := &grove{}
+	if err := a.mountains(next, 8*strip); err != nil {
+		t.Fatal(err)
+	}
+	const row = 251 * 12
+	for i := row; i < 100*row; i += 12 {
+		a, b := g.horizon.Vertices[i+16*row:], next.horizon.Vertices[i:]
+		if a[7] != b[7] || abs(a[1]-b[1]) > .1 {
+			t.Fatal("moving ridge after a window shift")
+		}
+	}
+	a.measured = true
+	if a.relief(450, 200, 1123) != 0 {
+		t.Fatal("measured terrain still displaced")
+	}
+}
+
+func TestDistantForestStable(t *testing.T) {
+	a := atlas{route: course(startLat, startLon, 8), offline: true}
+	p := nursery{stand: 3, standMat: 5}
+	one, err := a.distantForest(0, 17, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := a.distantForest(8, 17, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	positions := map[[2]float32]gfx.Instance{}
+	for _, in := range one {
+		positions[[2]float32{in.Transform[12], in.Transform[13]}] = in
+	}
+	checked := 0
+	for _, in := range two {
+		if in.Transform[14] < -690 {
+			continue
+		}
+		prev, ok := positions[[2]float32{in.Transform[12], in.Transform[13]}]
+		if !ok || prev.Color != in.Color || abs(prev.Transform[14]+256-in.Transform[14]) > 1e-4 {
+			t.Fatal("changed stand at horizon transition")
+		}
+		checked++
+	}
+	if checked < 100 {
+		t.Fatal("insufficient forest coverage")
 	}
 }

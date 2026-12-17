@@ -21,8 +21,10 @@ import (
 )
 
 type options struct {
+	measured                          bool
 	coast                             bool
-	noAO                              bool
+	noWind, noClouds                  bool
+	noAO, noShadows                   bool
 	noFog                             bool
 	seed                              uint64
 	birds, w, h, frames, fps          int
@@ -44,7 +46,11 @@ func main() {
 	flag.Float64Var(&o.bearing, "heading", 8, "starting direction clockwise from north")
 	flag.Float64Var(&o.start, "distance", 0, "start along the route in metres")
 	flag.Float64Var(&o.seconds, "time", 0, "advance animation in seconds at startup")
+	flag.BoolVar(&o.measured, "measured-terrain", false, "disable added ridge relief outside the flight corridor")
 	flag.BoolVar(&o.coast, "coast", false, "fly along the Brazilian coast")
+	flag.BoolVar(&o.noWind, "no-wind", false, "disable vegetation wind and cloud drift")
+	flag.BoolVar(&o.noClouds, "no-clouds", false, "disable volumetric mountain clouds")
+	flag.BoolVar(&o.noShadows, "no-shadows", false, "disable sunlight and contact shadows")
 	flag.BoolVar(&o.noAO, "no-ao", false, "disable ambient occlusion")
 	flag.BoolVar(&o.noFog, "no-fog", false, "disable volumetric mist")
 	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")

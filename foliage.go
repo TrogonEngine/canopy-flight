@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/trogonengine/core/contracts/gfx"
+	"github.com/trogonengine/render"
 )
 
 // Paint one reusable branch in local UV space. Each stroke has a tapered
@@ -115,17 +116,27 @@ func leafMips(pix spray) *gfx.TextureData {
 	return t
 }
 
-func (v *view) foliageMaterial(palm bool) gfx.MaterialID {
+func (v *view) foliageMaterial(palm, grounded bool) gfx.MaterialID {
 	if v.err != nil {
 		return 0
 	}
-	id, err := v.r.UploadTexture(foliageMap(palm))
+	const cutoff = .39
+	tex := foliageMap(palm)
+	if err := render.PreserveAlphaCoverage(tex, cutoff); err != nil {
+		v.err = err
+		return 0
+	}
+	id, err := v.r.UploadTexture(tex)
 	if err != nil {
 		v.err = err
 		return 0
 	}
-	m, err := v.r.CreateMaterial(&gfx.MaterialDesc{Label: "foliage", Shader: program, Alpha: gfx.AlphaMask, NoCastShadows: true,
-		Textures: gfx.MaterialTextures{BaseColor: id}, Params: gfx.MaterialParams{BaseColor: white.Vec4(1), AlphaCutoff: .39}})
+	bend := gfx.WindBend{Sway: .5, Flutter: .53}
+	if grounded {
+		bend = gfx.WindBend{Flutter: .28}
+	}
+	m, err := v.r.CreateMaterial(&gfx.MaterialDesc{Wind: bend, Label: "foliage", Shader: program, Alpha: gfx.AlphaMask,
+		Textures: gfx.MaterialTextures{BaseColor: id}, Params: gfx.MaterialParams{BaseColor: white.Vec4(1), AlphaCutoff: cutoff}})
 	v.err = err
 	return m
 }

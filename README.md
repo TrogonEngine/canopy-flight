@@ -2,7 +2,7 @@
 
 Guide a trogon through a mountain rainforest in Brazil. The flight starts in the Serra do Mar, among palms, flowers and hanging vines. Leave the controls alone and the bird climbs above the canopy, follows the ridges and glides back into the trees. The default flock includes 135 other birds.
 
-[Forest flight](media/flight.mp4) · [Coastal flight](media/coast.mp4) · [Coast still](media/coast.png)
+[Forest flight](media/flight.mp4) · [Coastal flight](media/coast.mp4) · [Coast still](media/coast.png) · [Mountain still](media/mountain.png)
 
 ![A turquoise and red trogon gliding between sunlit rainforest trees](media/flight.png)
 
@@ -16,7 +16,7 @@ To build from this checkout, run the following in the canopy-flight directory.
 go run .
 ```
 
-The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. Use the local renderer and core with cell crossfades, ocean meshes, volumetric fog and configurable screen-space ambient occlusion. A checkout of this repository alone needs those dependencies to build.
+The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. Use the local renderer and core with shadow-casting cell levels, ocean meshes, foliage lighting, wind, terrain relief and volumetric clouds. A checkout of this repository alone needs those dependencies to build.
 
 | Control | Action |
 | --- | --- |
@@ -53,26 +53,42 @@ go run . -heading 0 -distance 4518
 go run . -lat -23.282192225 -lon -45.043087006 -heading 8
 ```
 
-The route follows a great circle with a winding local clearing. Steering stays within 3.1 metres of its centre. The demo has no free navigation, tree collision simulation or ecosystem simulation. Companion birds follow nine animated formations. Vegetation is planted procedurally on positive elevations, even where real land cover differs. The engine displaces a moving ocean grid with five directional waves. Local terrain heights drive the colour of shallow water and the placement of surf. Reflections use the sky and sun. Forest composition, weather and waterways are artistic choices. Only terrain height comes from geographic measurements.
+The route follows a great circle with a winding local clearing. Steering stays within 3.1 metres of its centre. The demo has no free navigation, tree collision simulation or ecosystem simulation. Companion birds follow nine animated formations. Vegetation is planted procedurally on positive elevations, even where real land cover differs. The engine displaces a moving ocean grid with eight directional waves. Local terrain heights drive the colour of shallow water and the placement of surf. Reflections use the sky and sun. Forest composition, weather and waterways are artistic choices. Terrain uses geographic elevations with optional procedural ridge detail beyond the flight corridor.
+
+### Mountain terrain and weather
+
+The [enhanced ridges](media/mountain.png) and [measured terrain](media/measured.png) use the same camera and elevation tile. The engine adds relief in two bands with 285 m and 96 m spacing. This varies the heights and silhouettes of distant peaks. The 86 m on either side of the flight path and low coastal terrain keep the original elevation samples. Rock, vegetation and shaded gullies respond to the surface slope. The automatic camera rises above the trees to expose the skyline.
+
+```sh
+go run . -offline -time 9.5
+go run . -offline -time 9.5 -measured-terrain
+```
+
+The cloud bank drifts between 1,033 and 1,146 metres. Four local wind corridors follow the clearing. Tree trunks bend, crowns sway and fronds flex in the same wind that moves the mist. Use `-no-wind` to stop vegetation movement and cloud drift. Ocean waves animate independently.
 
 ### Compare the lighting
 
-The same forest frame shows [both effects on](media/ao-on.png), [ambient occlusion off](media/ao-off.png) and [volumetric fog off](media/fog-off.png). Use `-no-ao` and `-no-fog` independently. The forest material keeps its distance haze even with volumetric fog disabled. The denser mountain mist and lighter coastal mist use 14 samples per ray.
+| Scene | Default | Disable one feature |
+| --- | --- | --- |
+| Under the canopy | [All effects](media/ao-on.png) | [`-no-ao`](media/ao-off.png) · [`-no-shadows`](media/shadows-off.png) · [`-no-wind`](media/wind-off.png) · [`-no-fog`](media/fog-off.png) |
+| Above the valley | [Cloud bank](media/mountain.png) | [`-no-clouds`](media/clouds-off.png) |
+
+The engine renders three 1,024-pixel sun shadow maps out to 96 metres, plus screen-space ambient occlusion and contact shadows. The forest material keeps its distance haze even with volumetric fog disabled. The denser mountain mist and lighter coastal mist use 14 samples per ray.
 
 ### Continuous terrain streaming
 
 The route has no programmed end distance. Longitude wraps at the date line. The Earth is finite and a great circle eventually returns to its starting area. Routes that approach the poles can reach the Web Mercator limit near 85.05 degrees. Choose another heading there.
 
-A worker reads zoom-12 Terrarium PNGs. It combines four neighbouring elevation samples in metres, including neighbours across tile edges. Native samples are about 35 metres apart at the starting latitude. The nearby 8-metre grid interpolates these measurements. Distant ridges sample the same dataset out to about 2 km.
+A worker reads zoom-12 Terrarium PNGs. It combines four neighbouring elevation samples in metres, including neighbours across tile edges. Native samples are about 35 metres apart at the starting latitude. The nearby 8-metre grid interpolates these measurements. The mountain mesh samples the same dataset on a 16-metre grid out to about 2 km. Finer sampling interpolates existing measurements.
 
 Each Brazilian starting tile ships in the executable. The worker keeps 16 decoded tiles in memory. It caches up to 128 downloads under the user cache directory in `canopy-flight/terrain`. Choose a dedicated directory with `-cache DIR` or disable disk caching with `-cache=""`. Each online request to the public AWS bucket identifies a geographic tile. Offline mode uses the bundled tiles and downloaded files. Missing coverage can stop a flight before the visible boundary because distant ridges need data ahead. The worker retries transient network failures while the flight uses its remaining buffer. Startup and capture time out if the next required section stays unavailable.
 
 ### Rendering cost
 
-- The generator paints two 512 × 512 textures at startup for broadleaf branches and palm fronds. The textures include stems, leaf veins and transparent gaps. The depth and colour passes use the same alpha threshold. Each smaller mip level averages leaf colours by coverage.
+- The generator paints two 512 × 512 textures at startup for broadleaf branches and palm fronds. The textures include stems, leaf veins and transparent gaps. The depth and colour passes use the same alpha threshold. Each smaller mip level averages leaf colours by coverage and protects the cutout silhouettes.
 - Nearby crowns use 54 curved sprays and distant crowns use 21 simpler sprays. Trunks use tapered cross sections, with smooth normals and procedural bark. The renderer shares these meshes across trees. Individual leaves add no simulation objects. Overlapping fronds still cost pixel work.
 - Nine active 32-metre sections normally hold up to 2,970 main trees plus understory. A bounded channel queues up to four more generated sections. The render thread uploads new terrain and retires old meshes.
-- Each section is a renderer cell with its own spatial indices. The renderer blends to simpler trees at 34–49 metres from each section’s bounds and to grouped crowns at 95–117 metres. Sections fade out at 142–166 metres. Extra crown clusters extend the canopy along the coast. Use `-individual-trees` to disable grouping and the extra clusters. The crossfades can show a fine dither pattern. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
+- Each section is a renderer cell with its own spatial indices. The renderer blends to simpler trees at 34–49 metres from each section’s bounds and to grouped crowns at 95–117 metres. Sections fade out at 142–166 metres. A spatially indexed layer extends the canopy across the slopes and coast up to 718 metres ahead. Open beaches retain distant palm trunks. Use `-individual-trees` to disable grouping and the extra clusters. The crossfades can show a fine dither pattern. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
 - Nearby birds animate seven parts. Birds farther than 32 metres ahead use one instance selected from 13 wing poses. Formation motion is calculated once per group.
 - The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. Each supplied video uses fixed timesteps and does not measure interactive performance.
 
@@ -87,6 +103,6 @@ go run . -offline -width 960 -height 540 -fps 24 -frames 300 -output frames
 ffmpeg -framerate 24 -i frames/%05d.png -c:v libx264 -crf 20 -pix_fmt yuv420p flight.mp4
 ```
 
-Capture requires a graphics backend and refuses to overwrite PNGs. Use a fresh frame directory. Set `GOD3_GFX_BACKEND=vulkan` to select Vulkan explicitly. The tests exercise geographic coordinates, seed stability, cache limits, saves and streaming over 50 sections using a validating software device.
+Capture requires a graphics backend and refuses to overwrite PNGs. Use a fresh frame directory. Set `GOD3_GFX_BACKEND=vulkan` to select Vulkan explicitly. Tests cover geographic coordinates, ridge and crown stability, cache limits, saves, the coastal route and streaming over 50 sections using a validating software device.
 
 See [terrain sources and credits](TERRAIN.md).

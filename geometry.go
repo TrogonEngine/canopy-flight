@@ -46,10 +46,11 @@ func (r random) choose(colors ...uint32) v3   { return rgb(colors[r.IntN(len(col
 const (
 	leaf = iota
 	animal
-	water
+	canopy
 	sky
 	rock
 	pollen
+	mountain
 )
 
 // The material uses the spare tangent channels for a per-vertex linear tint.

@@ -107,7 +107,30 @@ func flower(r random) *geometry {
 	return g
 }
 
+// Several overlapping lobes share one mesh in the outer forest.
+// Darken the sheltered underside where screen-space detail is too small.
+func standMesh() *geometry {
+	g := shape("distant canopy", canopy)
+	g.ovoid(v3{0, .11, 0}, v3{.85, .76, .85}, yaw(.7), white, 8)
+	for i := range 4 {
+		a := float32(i) * 2.4
+		g.ovoid(polar(a, .59, -.13+.05*float32(i)), v3{.57, .67, .52}, yaw(a), white.Mul(.84+.055*float32(i)), 6)
+	}
+	for i := 0; i < len(g.Vertices); i += 12 {
+		p := g.Vertices[i : i+12]
+		p[1] += .115 * sin(19*p[0]+9*p[2]) * cos(13*p[2]-p[1])
+		shade := .28 + .87*clamp(p[1]+.33, 0, 1)
+		for j := 8; j < 11; j++ {
+			p[j] *= shade
+		}
+	}
+	return g
+}
+
 type nursery struct {
+	fern                                                       gfx.MaterialID
+	stand                                                      gfx.MeshID
+	standMat                                                   gfx.MaterialID
 	groupDistant                                               bool
 	palmTrunk, distantTrunk                                    gfx.MeshID
 	trunks                                                     [2]gfx.MeshID
@@ -134,10 +157,11 @@ func (v *view) grow(l valley) nursery {
 	}
 	pebble := v.upload(stone)
 	return nursery{
+		stand: v.upload(standMesh()), standMat: v.material,
 		palmTrunk: v.upload(trunk(r, true, true)), distantTrunk: v.upload(trunk(r, false, false)),
 		trunks: trunks, crowns: crowns, simple: simple, palmClose: palmClose, palmFar: palmFar,
 		vines: vines, plants: plants, flowers: flowers, pebble: pebble,
-		material: v.material, broad: v.foliageMaterial(false), palm: v.foliageMaterial(true),
+		material: v.wood, broad: v.foliageMaterial(false, false), palm: v.foliageMaterial(true, false), fern: v.foliageMaterial(true, true),
 	}
 }
 func (n nursery) populate(chunk *grove, l valley) {
@@ -146,11 +170,15 @@ func (n nursery) populate(chunk *grove, l valley) {
 	start := float64(chunk.number * strip)
 	add := func(id, low gfx.MeshID, root v3, s, a float32, c v3) {
 		t := at(root).Mul4(yaw(a)).Mul4(uniform(s))
-		mat := n.material
+		mat := n.standMat
 		switch id {
+		case trunks[0], trunks[1], n.distantTrunk, n.palmTrunk:
+			mat = n.material
 		case crowns[0], crowns[1], crowns[2], simple:
 			mat = n.broad
-		case palmClose, palmFar, plants:
+		case plants:
+			mat = n.fern
+		case palmClose, palmFar:
 			mat = n.palm
 		}
 		obj := gfx.Instance{Mesh: id, Material: mat, Transform: t, Color: c.Vec4(1)}
@@ -207,7 +235,11 @@ func (n nursery) populate(chunk *grove, l valley) {
 			if d > 16 && !isPalm {
 				wood = n.distantTrunk
 			}
-			add(wood, n.distantTrunk, root, h, a, white.Mul(r.between(.63, 1.36)))
+			lowWood := n.distantTrunk
+			if isPalm {
+				lowWood = wood
+			}
+			add(wood, lowWood, root, h, a, white.Mul(r.between(.63, 1.36)))
 			add(id, low, top, s, a, color)
 			if !isPalm && d < 13 {
 				if r.Float32() < .5 {

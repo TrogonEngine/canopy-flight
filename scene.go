@@ -16,19 +16,21 @@ var shader string
 const program = "canopy.forest"
 
 type view struct {
-	trees       nursery
-	noAO        bool
-	r           *render.Renderer
-	l           valley
-	stream      stream
-	material    gfx.MaterialID
-	hero, other bird
-	distant     [13]gfx.MeshID
-	friends     []companion
-	dome, mote  gfx.MeshID
-	sea         *render.Ocean
-	err         error
-	noFog       bool
+	trees            nursery
+	noAO, noShadows  bool
+	noWind, noClouds bool
+	wood             gfx.MaterialID
+	r                *render.Renderer
+	l                valley
+	stream           stream
+	material         gfx.MaterialID
+	hero, other      bird
+	distant          [13]gfx.MeshID
+	friends          []companion
+	dome, mote       gfx.MeshID
+	sea              *render.Ocean
+	err              error
+	noFog            bool
 }
 
 func (v *view) upload(g *geometry) gfx.MeshID {
@@ -43,10 +45,10 @@ func (v *view) instance(id gfx.MeshID, t matrix, c v3) gfx.Instance {
 	return gfx.Instance{Mesh: id, Material: v.material, Transform: t, Color: c.Vec4(1)}
 }
 func config() render.Config {
-	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 64, ProbeSize: 16, RigidShaders: []string{program}}
+	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program}}
 }
 func newView(r *render.Renderer, o options) (*view, error) {
-	v := &view{noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
+	v := &view{noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
 	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK")); err != nil {
 		return nil, err
 	}
@@ -55,6 +57,10 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		return nil, err
 	}
 	v.material = m
+	v.wood, err = r.CreateMaterial(&gfx.MaterialDesc{Shader: program, Label: "tree bark", Wind: gfx.WindBend{Bend: .54}, Params: gfx.MaterialParams{BaseColor: white.Vec4(1)}})
+	if err != nil {
+		return nil, err
+	}
 	v.hero, v.other = v.bird(true), v.bird(false)
 	for i := range v.distant {
 		v.distant[i] = v.upload(distantBird(float32(i-6) / 6))
@@ -73,7 +79,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	if v.err != nil {
 		return nil, v.err
 	}
-	terrain := &atlas{route: course(o.lat, o.lon, o.bearing), offline: o.offline, dir: o.cache}
+	terrain := &atlas{measured: o.measured, route: course(o.lat, o.lon, o.bearing), offline: o.offline, dir: o.cache}
 	v.stream.start(terrain, v.l, v.trees, o.start)
 	if err := v.stream.load(v, o.start, true); err != nil {
 		v.stream.close()
@@ -87,6 +93,9 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	ground := v.stream.ground(x, d)
 	floor := max(0, ground)
 	height := floor + f.alt + .14*sin(t*1.52)
+	// Keep the automatic climb and the manual hand-off continuous,
+	// preserving the minimum and maximum controlled altitudes.
+	height += 11 * ramp(21, 35, f.alt) * (1 - ramp(35, 62, f.alt)) * ramp(250, 650, floor)
 	// Drop lower over open water and climb smoothly approaching land.
 	height -= clamp(-ground/1.35, 0, 1) * min(5.7, max(0, f.alt-5)*.71)
 	heading := float32(math.Atan(float64(v.l.path(d-1)-v.l.path(d+1))*.5)) - .23*f.bank
@@ -94,19 +103,38 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	slope := clamp(rise/12, -.34, .34) * (1 - .78*clamp((f.alt-14)/17, 0, 1))
 	center := v3{x, height, 0}
 	eye := center.Add(yaw(heading*.68 + f.camera + .13*sin(t*.79)).Mul4x1(v4{1.13, 1.02 - slope*1.5, 2.81, 0}).Vec3())
-	focus := center.Add(v3{.27, .41 + .4*slope, -.45})
+	// Lift the view toward the skyline once the bird clears the mountain canopy.
+	skyline := .338 * ramp(21, 34, f.alt) * ramp(250, 650, floor)
+	focus := center.Add(v3{.27, .41 + .4*slope + skyline, -.45})
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
-	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.18, Strength: 1.47, Bias: .034}, NoContactShadows: true, Bloom: .095}
-	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: v3{-.16, -.143, 1}}
+	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .095}
+	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: v3{-.16, -.22, 1}, Shadows: !v.noShadows, ShadowDistance: 96}
+	breeze := mgl32.Vec2{-5.9, -2.8}
+	if v.noWind {
+		breeze = mgl32.Vec2{}
+	} else {
+		// The central gap funnels air down the valley. Segment endpoints
+		// follow the path at fixed distances ahead of the chase camera.
+		wind := gfx.Wind{Velocity: breeze, Seconds: t, Gust: .93, Offset: mgl32.Vec2{0, -float32(math.Mod(d, 1024))}}
+		for j := range wind.Tunnels {
+			z := float64(j*32 - 16)
+			wind.Tunnels[j] = gfx.WindTunnel{Start: mgl32.Vec2{v.l.path(d + z), -float32(z)}, End: mgl32.Vec2{v.l.path(d + z + 32), -float32(z + 32)}, Radius: 26, Speed: 6.4}
+		}
+		p.Environment.Wind = wind
+	}
+	if !v.noClouds {
+		p.Environment.Clouds = gfx.CloudLayer{BaseHeight: 1033, Thickness: 113, Density: .0085, Coverage: .313, Scale: 192, Distance: 1850, Steps: 16,
+			Offset: mgl32.Vec2{-breeze[0] * t, -float32(math.Mod(d, 192*1024)) - breeze[1]*t}}
+	}
 	if !v.noFog {
-		p.Environment.Fog = gfx.VolumetricFog{Density: mix(.005, .009, clamp(floor/30, 0, 1)), Color: v3{.083, .213, .235}, BaseHeight: floor + 10, Falloff: .052, Start: 5, Distance: 165, Sun: .044, Anisotropy: .58, NoiseScale: .032, Variation: .86, Steps: 14, Offset: v3{t * .56, 0, -float32(math.Mod(d, 32000))}}
+		p.Environment.Fog = gfx.VolumetricFog{Density: mix(.005, .009, clamp(floor/30, 0, 1)), Color: v3{.083, .213, .235}, BaseHeight: floor + 10, Falloff: .052, Start: 5, Distance: 165, Sun: .044, Anisotropy: .58, NoiseScale: .032, Variation: .86, Steps: 14, Offset: v3{-breeze[0] * t * .14, 0, -float32(math.Mod(d, 32000)) - breeze[1]*t*.14}}
 	}
 	p.Instances = append(p.Instances, v.instance(v.dome, at(eye).Mul4(uniform(4500)), white))
 	if v.stream.hasSea || floor < 110 {
 		if v.sea == nil {
 			var err error
-			v.sea, err = v.r.NewOcean(render.OceanConfig{Grid: 176, WindAngle: 3.17, Amplitude: 1.34})
+			v.sea, err = v.r.NewOcean(render.OceanConfig{Grid: 224, WindAngle: 3.46, Amplitude: 1.48})
 			if err != nil {
 				return err
 			}
