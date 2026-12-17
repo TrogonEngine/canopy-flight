@@ -43,7 +43,7 @@ func config() render.Config {
 }
 func newView(r *render.Renderer, o options) (*view, error) {
 	v := &view{r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
-	if err := r.RegisterShader(r.MaterialProgram(program, shader)); err != nil {
+	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK")); err != nil {
 		return nil, err
 	}
 	m, err := r.CreateMaterial(&gfx.MaterialDesc{Shader: program, Label: "canopy", NoCastShadows: true, Params: gfx.MaterialParams{BaseColor: white.Vec4(1)}})

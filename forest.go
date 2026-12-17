@@ -1,8 +1,9 @@
 package main
 
 import (
-	"github.com/trogonengine/core/contracts/gfx"
 	"math"
+
+	"github.com/trogonengine/core/contracts/gfx"
 )
 
 const strip = 32
@@ -19,76 +20,46 @@ func (l valley) path(d float64) float32 {
 func (l valley) width(d float64) float32 {
 	return float32(5.6 + 1.1*math.Sin(d*.06+l.phase) + .8*math.Sin(d*.13))
 }
-func trunk(r random) *geometry {
-	g := shape("buttress fig", leaf)
-	b := r.between(-.09, .09)
-	g.stem(v3{0, -.12, 0}, v3{b * .4, .36, 0}, .061, .027, rgb(0x43302b), 7)
-	g.stem(v3{b * .4, .36, 0}, v3{b, 1, 0}, .028, .009, rgb(0x534233), 6)
-	for i := range 5 {
-		a := float32(i) * tau / 5
-		g.stem(v3{0, .18, 0}, polar(a, .18, -.055), .029, .012, rgb(0x38412c), 4)
-		g.stem(v3{b * .68, .63, 0}, polar(a, .124, .939), .018, .005, rgb(0x544430), 4)
-	}
-	return g
-}
-
-// Clustered sprays catch light above a darker interior crown.
 func crown(r random, detail bool) *geometry {
 	g := shape("broadleaf crown", leaf)
-	g.ovoid(v3{0, -.04, 0}, v3{.87, .42, .85}, yaw(.5), white.Mul(.48), 8)
-	for i := range 9 {
-		a := float32(i) * 2.39996
-		d := r.between(.12, .82)
-		c := polar(a, d, .32-d*.36+r.between(-.15, .12))
-		s := r.between(.35, .68)
-		hue := v3{1, .99, .89}.Mul(r.between(.63, 1.25))
-		g.ovoid(c, v3{s, s * .59, s * .89}, yaw(a), hue, 6)
+	count, segments := 54, 3
+	if !detail {
+		count, segments = 21, 1
+	}
+	for i := range count {
+		a := float32(i)*2.39996 + r.between(-.21, .21)
+		t := float32(i) / float32(count)
+		base := polar(a, r.between(.02, .17), -.33+.83*t)
+		length := r.between(.84, 1.36) * (1 - .46*t*t*t)
+		w := r.between(.28, .48)
 		if !detail {
-			continue
+			w *= 1.34
 		}
-		for j := range 10 {
-			angle := a + float32(j)*2.39996
-			root := c.Add(polar(angle, r.between(.12, .42), r.between(.02, .28)))
-			mid := root.Add(polar(angle, .26, .09))
-			g.blade(root, mid, root.Add(polar(angle, .55, -.04)), polar(angle+tau/4, .092, 0), hue.Mul(r.between(.75, 1.6)))
-		}
+		color := v3{1, .99, .93}.Mul(r.between(.63, 1.35) * (.66 + .46*t))
+		g.frond(base, a, length, r.between(-.32, .09)+t*.22, r.between(.06, .28), w, r.between(-.25, .25), color, segments)
 	}
 	return g
 }
 
-// Individual pinnae along a bent central spine give the palm a broken silhouette.
 func palm(r random, detail bool) *geometry {
 	g := shape("palm rosette", leaf)
-	for i := range 12 {
+	count, segments := 18, 6
+	if !detail {
+		count, segments = 12, 3
+	}
+	for i := range count {
 		a := float32(i) * 2.39996
-		l := r.between(.77, 1.18)
-		slope := float32(i%4)*.22 - .63
-		side := polar(a+tau/4, 1, 0)
-		path := func(t float32) v3 { return polar(a, t*l, t*(1-t)*1.27+t*slope) }
-		c := white.Mul(r.between(.62, 1.32))
-		if !detail {
-			g.blade(path(0), path(.5), path(1), side.Mul(.14), c)
-			continue
-		}
-		for j := range 10 {
-			t := float32(j) * .09
-			p, q := path(t), path(t+.1)
-			g.quad(p.Sub(side.Mul(.018)), p.Add(side.Mul(.018)), q.Add(side.Mul(.015)), q.Sub(side.Mul(.015)), c, true)
-			for _, sign := range []float32{-1, 1} {
-				w := side.Mul(sign * (.06 + .13*sin(t*3.14)))
-				end := path(t + .18).Add(w).Sub(up.Mul(.09))
-				g.quad(p, q, end, end.Sub(polar(a, .075, .015)), c.Mul(r.between(.7, 1.15)), true)
-			}
-		}
+		t := float32(i) / float32(count)
+		g.frond(v3{}, a, r.between(.79, 1.19), -.86+1.36*t, r.between(.21, .46), r.between(.16, .26), r.between(-.09, .09), white.Mul(r.between(.68, 1.23)), segments)
 	}
 	return g
 }
 func fern(r random) *geometry {
-	g := shape("wild ginger", leaf)
+	g := shape("tree fern", leaf)
 	for i := range 11 {
 		a := float32(i) * 2.4
 		h := r.between(.42, 1.35)
-		g.blade(v3{}, polar(a, .39, h*.78), polar(a, r.between(.55, 1.16), h*.59), polar(a+tau/4, .146, 0), white.Mul(r.between(.56, 1.32)))
+		g.frond(v3{}, a, r.between(.55, 1.16), h*.52, .32, .18, .06, white.Mul(r.between(.56, 1.32)), 2)
 	}
 	return g
 }
@@ -110,27 +81,43 @@ func creeper(r random) *geometry {
 }
 func flower(r random) *geometry {
 	g := shape("blossoms", leaf)
-	for i := range 23 {
+	for i := range 19 {
 		a := float32(i) * 2.39996
-		root := polar(a, r.between(.08, .9), r.between(-.08, .31))
-		for j := range 4 {
-			b := float32(j) * tau / 4
-			g.blade(root, root.Add(polar(b, .088, .095)), root.Add(polar(b, .2, .15)), polar(b+tau/4, .084, 0), white.Mul(r.between(.68, 1.3)))
+		root := polar(a, r.between(.08, .77), r.between(-.08, .31))
+		size := r.between(.095, .16)
+		tilt := r.between(.15, 1.15)
+		rot := yaw(a).Mul4(pitch(tilt))
+		for j := range 5 {
+			b := float32(j)*tau/5 + a
+			c := v3{1.3, 1.1, .7}.Mul(r.between(.86, 1.43))
+			point := func(t float32) v3 {
+				d := polar(b, size*(.67+.34*cos(t)), size*(.32+.13*cos(t)))
+				d = d.Add(polar(b+tau/4, .34*size*sin(t), 0))
+				return root.Add(rot.Mul4x1(d.Vec4(0)).Vec3())
+			}
+			prev := point(-2.08)
+			for k := 1; k <= 5; k++ {
+				next := point(-2.08 + 4.16*float32(k)/5)
+				g.triangle(root, prev, next, c, true)
+				prev = next
+			}
 		}
+		g.ovoid(root.Add(rot.Mul4x1(v4{0, .13 * size, 0, 0}).Vec3()), v3{.2, .22, .2}.Mul(size), rot, v3{2.7, 1.9, .3}, 4)
 	}
 	return g
 }
 
 type nursery struct {
+	palmTrunk, distantTrunk                                    gfx.MeshID
 	trunks                                                     [2]gfx.MeshID
 	crowns                                                     [3]gfx.MeshID
 	simple, palmClose, palmFar, vines, plants, flowers, pebble gfx.MeshID
-	material                                                   gfx.MaterialID
+	material, broad, palm                                      gfx.MaterialID
 }
 
 func (v *view) grow(l valley) nursery {
 	r := rng(l.seed)
-	trunks := [2]gfx.MeshID{v.upload(trunk(r)), v.upload(trunk(r))}
+	trunks := [2]gfx.MeshID{v.upload(trunk(r, false, true)), v.upload(trunk(r, false, true))}
 	crowns := [3]gfx.MeshID{v.upload(crown(r, true)), v.upload(crown(r, true)), v.upload(crown(r, true))}
 	simple := v.upload(crown(r, false))
 	palmClose, palmFar := v.upload(palm(r, true)), v.upload(palm(r, false))
@@ -138,7 +125,12 @@ func (v *view) grow(l valley) nursery {
 	stone := shape("moss stone", rock)
 	stone.ovoid(v3{}, v3{1, .71, .95}, pitch(.41), white, 8)
 	pebble := v.upload(stone)
-	return nursery{trunks, crowns, simple, palmClose, palmFar, vines, plants, flowers, pebble, v.material}
+	return nursery{
+		palmTrunk: v.upload(trunk(r, true, true)), distantTrunk: v.upload(trunk(r, false, false)),
+		trunks: trunks, crowns: crowns, simple: simple, palmClose: palmClose, palmFar: palmFar,
+		vines: vines, plants: plants, flowers: flowers, pebble: pebble,
+		material: v.material, broad: v.foliageMaterial(false), palm: v.foliageMaterial(true),
+	}
 }
 func (n nursery) populate(chunk *grove, l valley) {
 	r := rng(l.seed + uint64(chunk.number)*0x9e3779b97f4a7c15)
@@ -146,7 +138,14 @@ func (n nursery) populate(chunk *grove, l valley) {
 	start := float64(chunk.number * strip)
 	add := func(id, low gfx.MeshID, root v3, s, a float32, c v3) {
 		t := at(root).Mul4(yaw(a)).Mul4(uniform(s))
-		obj := gfx.Instance{Mesh: id, Material: n.material, Transform: t, Color: c.Vec4(1)}
+		mat := n.material
+		switch id {
+		case crowns[0], crowns[1], crowns[2], simple:
+			mat = n.broad
+		case palmClose, palmFar, plants:
+			mat = n.palm
+		}
+		obj := gfx.Instance{Mesh: id, Material: mat, Transform: t, Color: c.Vec4(1)}
 		chunk.near = append(chunk.near, obj)
 		if low != 0 {
 			obj.Mesh = low
@@ -172,18 +171,25 @@ func (n nursery) populate(chunk *grove, l valley) {
 			s := min(h*r.between(.18, .36), d+1.45)
 			id := crowns[r.IntN(3)]
 			low := simple
-			color := r.choose(0x35854d, 0x217457, 0x40954c, 0x256846, 0x8ab941, 0x54a844, 0x207d65, 0x649a36)
+			color := r.choose(0x388b6b, 0x21766e, 0x579753, 0x25685c, 0x8ba948, 0x5a9455, 0x207d7a, 0x719840)
 			isPalm := r.Float32() < .26
 			if isPalm {
 				id, low = palmClose, palmFar
-				color = r.choose(0x81bf38, 0x62ac37, 0x3c9940, 0x5aad57)
+				color = r.choose(0x83ad42, 0x669e45, 0x459864, 0x62a878)
 				s = min(d+1.5, r.between(2.65, 5.2))
 			}
 			if d > 16 {
 				id = low
 			}
 			top := root.Add(up.Mul(h * .96))
-			add(trunks[j%2], trunks[j%2], root, h, a, white.Mul(r.between(.54, 1.5)))
+			wood := trunks[j%2]
+			if isPalm {
+				wood = n.palmTrunk
+			}
+			if d > 16 {
+				wood = n.distantTrunk
+			}
+			add(wood, n.distantTrunk, root, h, a, white.Mul(r.between(.63, 1.36)))
 			add(id, low, top, s, a, color)
 			if !isPalm && d < 13 {
 				if r.Float32() < .5 {
@@ -198,9 +204,14 @@ func (n nursery) populate(chunk *grove, l valley) {
 				add(plants, 0, v, 2.15, a, r.choose(0x0f6638, 0x5b952d))
 				add(vines, 0, v, r.between(1, 4), a, r.choose(0x0b613d, 0x398435))
 			}
+			// Shade-tolerant saplings break up gaps between the big trunks.
+			if d > 4 && d < 25 && j%2 == 0 {
+				add(simple, 0, root.Add(up.Mul(h*.23)), s*.72, a, v3{.035, .133, .069})
+				add(plants, 0, root.Add(up.Mul(.28)), s*.79, a, v3{.046, .178, .065})
+			}
 			chunk.trees++
 		}
-		for j := range 42 {
+		for range 42 {
 			z := -r.between(0, strip)
 			dist := start - float64(z)
 			x := l.path(dist) + side*r.between(3.3, 7)
@@ -210,8 +221,8 @@ func (n nursery) populate(chunk *grove, l valley) {
 			}
 			a := r.between(0, tau)
 			rise := r.between(1.6, 5.4)
-			add(trunks[j%2], 0, v3{x, h - .3, z}, rise, a, white)
-			add(palmFar, 0, v3{x, h + rise - .46, z}, r.between(1.1, 3.3), a, r.choose(0x63a535, 0x196d47, 0x82af30))
+			add(n.palmTrunk, 0, v3{x, h - .3, z}, rise, a, white)
+			add(palmFar, 0, v3{x, h + rise - .46, z}, r.between(1.1, 3.3), a, r.choose(0x538f49, 0x196d57, 0x79a542))
 		}
 		for j := range 355 {
 			z := -r.between(0, strip)

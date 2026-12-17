@@ -9,6 +9,7 @@ struct Out {
  @location(2) tint: vec3<f32>,
  @location(3) kind: f32,
  @location(4) time: f32,
+ @location(5) uv: vec2<f32>,
 };
 
 @vertex fn vs_main(v:VSIn)->Out{
@@ -19,6 +20,10 @@ struct Out {
  p.tint=v.tangent.xyz*v.color.rgb;
  p.kind=v.uv.x;
  p.time=v.color.w;
+ p.uv=v.uv;
+#ifdef ALPHA_MASK
+ p.kind=0.0;
+#endif
  return p;
 }
 fn noise(p:vec2<f32>)->f32{
@@ -30,6 +35,10 @@ fn noise(p:vec2<f32>)->f32{
  return mix(mix(a.x,a.y,s.x),mix(a.z,a.w,s.x),s.y);
 }
 @fragment fn fs_main(v:Out)->@location(0) vec4<f32>{
+#ifdef ALPHA_MASK
+ let sample=textureSample(base_color_tex,material_sampler,v.uv);
+ if sample.a < material.alpha.x {discard;}
+#endif
  let delta=v.world-frame.camera_pos.xyz;
  let d=length(delta);
  let dir=normalize(delta);
@@ -52,10 +61,27 @@ fn noise(p:vec2<f32>)->f32{
  if v.kind<0.5{
     let beam=0.5+0.5*sin(v.world.x*0.8+v.world.y*0.21)*sin(v.world.y*0.97+v.world.x*0.47);
     let sunpatch=smoothstep(0.25,0.77,beam);
+#ifdef ALPHA_MASK
+    let shade=vec3<f32>(0.14,0.29,0.58)+vec3<f32>(0.18,0.19,0.10)*max(n.y,0.0);
+    let glow=vec3<f32>(2.34,1.74,0.86)*(0.12+0.88*abs(dot(n,light)))*(0.42+sunpatch);
+    c=v.tint*sample.rgb*(shade+glow+vec3<f32>(1.13,0.78,0.24)*rim*sun);
+#else
     c*=0.46+0.94*sunpatch;
+    if v.kind < -0.5 {
+       let coord=vec2<f32>(v.uv.x*27.0,v.uv.y*17.0);
+       let grain=noise(coord*0.45);
+       let ridges=noise(coord*vec2<f32>(3.6,1.4)+grain*2.7);
+       let moss=smoothstep(0.49,0.87,grain+0.19*ridges);
+       let wood=mix(v.tint,vec3<f32>(0.053,0.133,0.032),moss);
+       let fill=vec3<f32>(0.17,0.28,0.33)+vec3<f32>(0.79,0.64,0.34)*facing*(0.25+sunpatch);
+       c=wood*fill*(0.48+0.91*ridges);
+    }
     c+=vec3<f32>(0.001,0.008,0.012);
+    if v.kind>=0.0 {
     c+=vec3<f32>(0.16,0.114,0.019)*sunpatch*facing*max(n.y,0.0);
     c+=v.tint*vec3<f32>(1.2,0.79,0.19)*rim*sun;
+    }
+#endif
  }else if v.kind<1.5{
     c=v.tint*(vec3<f32>(0.74,0.70,0.76)+vec3<f32>(1.04,0.88,0.66)*facing);
     c+=vec3<f32>(0.08,0.15,0.14)*rim+0.062*pow(max(0.0,dot(reflect(dir,n),light)),13.0);
