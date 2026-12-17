@@ -1,0 +1,319 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"image"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	"github.com/trogonengine/core"
+	"github.com/trogonengine/core/contracts/gfx"
+	"github.com/trogonengine/core/contracts/platform"
+	"github.com/trogonengine/render"
+	"github.com/trogonengine/render/wgpu"
+	"github.com/trogonengine/render/window"
+)
+
+type options struct {
+	seed                              uint64
+	birds, w, h, frames, fps          int
+	lat, lon, bearing, start, seconds float64
+	offline, resume, autosave         bool
+	cache                             string
+	saved                             *checkpoint
+	png, dir                          string
+	duration                          time.Duration
+}
+
+func main() {
+	runtime.LockOSThread()
+	var o options
+	flag.Uint64Var(&o.seed, "seed", 17, "forest and flock seed")
+	flag.Float64Var(&o.lat, "lat", startLat, "initial latitude in degrees")
+	flag.Float64Var(&o.lon, "lon", startLon, "initial longitude in degrees")
+	flag.Float64Var(&o.bearing, "heading", 8, "starting direction clockwise from north")
+	flag.Float64Var(&o.start, "distance", 0, "start along the route in metres")
+	flag.Float64Var(&o.seconds, "time", 0, "advance animation in seconds at startup")
+	flag.BoolVar(&o.offline, "offline", false, "only use bundled and cached elevation")
+	flag.StringVar(&o.cache, "cache", cacheDir(), "terrain cache directory, empty to disable")
+	flag.BoolVar(&o.resume, "resume", false, "continue the flight saved with K")
+	flag.BoolVar(&o.autosave, "autosave", false, "save the last position on normal exit")
+	flag.IntVar(&o.birds, "birds", 135, "number of other birds")
+	flag.IntVar(&o.w, "width", 1280, "width")
+	flag.IntVar(&o.h, "height", 720, "height")
+	flag.StringVar(&o.png, "png", "", "save a single frame")
+	flag.StringVar(&o.dir, "output", "", "directory for a PNG sequence")
+	flag.IntVar(&o.frames, "frames", 120, "frames in sequence")
+	flag.IntVar(&o.fps, "fps", 30, "sequence frame rate")
+	flag.DurationVar(&o.duration, "duration", 0, "automatic window close delay")
+	flag.Parse()
+	if err := run(o); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+func run(o options) error {
+	if o.resume {
+		if err := o.restore(); err != nil {
+			return err
+		}
+	}
+	if !(math.Abs(o.lat) <= 85 && math.Abs(o.lon) <= 180 && math.Abs(o.bearing) < 1e6 && math.Abs(o.start) < 1e10 && o.seconds >= 0 && o.seconds < 1e7) || o.birds < 0 || o.birds > 10000 || o.w <= 0 || o.h <= 0 || o.w > 8192 || o.h > 8192 || o.frames <= 0 || o.fps <= 0 || o.fps > 240 {
+		return fmt.Errorf("invalid route, population or output size")
+	}
+	o.start += o.seconds * 9
+	if o.png != "" || o.dir != "" {
+		return capture(o)
+	}
+	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60})
+	rp := render.NewPlugin(config())
+	g := &game{o: o, f: initial(o)}
+	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
+	if o.duration > 0 {
+		timer := time.AfterFunc(o.duration, app.RequestQuit)
+		defer timer.Stop()
+	}
+	if err := win.Drive(context.Background(), app); err != nil {
+		return err
+	}
+	if g.err != nil {
+		return g.err
+	}
+	if err := rp.Err(); err != nil {
+		return err
+	}
+	if o.autosave {
+		return saveFlight(o, g.f)
+	}
+	return nil
+}
+
+type flight struct {
+	distance                                            float64
+	clock, alt, side, bank, climb, speed, camera, angle float32
+	paused, manual                                      bool
+}
+
+func initial(o options) flight {
+	if c := o.saved; c != nil {
+		return flight{distance: c.Distance, clock: c.Clock, alt: c.Alt, side: c.Side, camera: c.Camera, speed: c.Speed, bank: c.Bank, climb: c.Climb, angle: c.Angle, manual: c.Manual}
+	}
+	return flight{distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds)), speed: 9}
+}
+
+// A slow climb opens a view of the ridges before descending under the canopy.
+func cruise(t float32) float32 {
+	u := clamp((sin(t*tau/23-1.45)+.34)/1.27, 0, 1)
+	return 13.5 + 22*u*u*(3-2*u)
+}
+func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) {
+	if f.paused {
+		return
+	}
+	target := float32(9)
+	if boost {
+		target = 18
+	}
+	f.speed = mix(f.speed, target, min(dt*3, 1))
+	f.clock += dt
+	f.distance = min(limit, f.distance+float64(dt*f.speed))
+	f.bank = mix(f.bank, turn, min(dt*4, 1))
+	f.climb = mix(f.climb, vertical, min(dt*4, 1))
+	f.side = clamp(f.side+dt*f.bank*5, -3.1, 3.1)
+	if vertical != 0 {
+		f.manual = true
+	}
+	if f.manual {
+		f.alt = clamp(f.alt+dt*f.climb*6, 5, 62)
+	} else {
+		f.alt = mix(f.alt, cruise(f.clock), min(dt*3, 1))
+	}
+	f.camera = mix(f.camera, f.angle, min(dt*4, 1))
+}
+
+type game struct {
+	core.BasePlugin
+	o   options
+	f   flight
+	v   *view
+	err error
+}
+
+func (*game) ID() string { return "canopy.flight" }
+func (*game) Requires() []core.Capability {
+	return []core.Capability{gfx.CapRenderer, platform.CapWindow}
+}
+func (g *game) Init(app *core.App) error {
+	r := app.MustResource[gfx.Renderer]().(*render.Renderer)
+	if d, ok := app.MustResource[gfx.Device]().(gfx.SurfaceDevice); ok {
+		if err := r.PrewarmBuiltins(d.SurfaceFormat()); err != nil {
+			return err
+		}
+	}
+	g.v, g.err = newView(r, g.o)
+	return g.err
+}
+func (g *game) Shutdown(*core.App) error {
+	if g.v != nil {
+		g.v.stream.close()
+	}
+	return nil
+}
+func (g *game) Build(app *core.App) error {
+	if err := app.AddSystem(core.FixedUpdate, core.System{Name: "canopy.flight", ReadsRes: core.Types(core.T[*core.InputSnapshot]()), Run: func(ctx *core.SystemCtx) {
+		in := ctx.MustResource[*core.InputSnapshot]()
+		press := func(k platform.Key) bool { return in.Focused() && in.Pressed(core.DeviceKeyboard, uint16(k)) }
+		held := func(k platform.Key) bool { return in.Focused() && in.Down(core.DeviceKeyboard, uint16(k)) }
+		if press(platform.KeyEscape) {
+			app.RequestQuit()
+		}
+		if press(platform.KeyK) {
+			if err := saveFlight(g.o, g.f); err != nil {
+				fmt.Fprintln(os.Stderr, "Couldn't save flight.", err)
+			} else {
+				fmt.Println("Flight saved. Use -resume to continue.")
+			}
+		}
+		if press(platform.KeyP) {
+			g.f.paused = !g.f.paused
+		}
+		if press(platform.KeyC) {
+			switch g.f.angle {
+			case 0:
+				g.f.angle = 1.04
+			case 1.04:
+				g.f.angle = -1.04
+			default:
+				g.f.angle = 0
+			}
+		}
+		if press(platform.KeyR) {
+			g.f.side = 0
+			g.f.manual = false
+			g.f.angle = 0
+		}
+		var turn, climb float32
+		if held(platform.KeyA) || held(platform.KeyLeft) {
+			turn--
+		}
+		if held(platform.KeyD) || held(platform.KeyRight) {
+			turn++
+		}
+		if held(platform.KeyW) || held(platform.KeyUp) {
+			climb++
+		}
+		if held(platform.KeyS) || held(platform.KeyDown) {
+			climb--
+		}
+		g.f.advance(1/float32(max(1, ctx.Time().TickRate)), turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift), g.v.stream.limit())
+	}}); err != nil {
+		return err
+	}
+	return app.AddSystem(core.PostUpdate, core.System{Name: "canopy.frame", Before: []string{render.SystemPublish}, ReadsRes: core.Types(core.T[platform.Window]()), WritesRes: core.Types(core.T[*gfx.Packets](), core.T[gfx.Renderer]()), Run: func(ctx *core.SystemCtx) {
+		pk := ctx.MustResource[*gfx.Packets]()
+		pk.Invalidate()
+		if !pk.Extract(ctx.Time()) {
+			return
+		}
+		w, h := ctx.MustResource[platform.Window]().FramebufferSize()
+		if w <= 0 || h <= 0 {
+			return
+		}
+		if g.err = g.v.stream.load(g.v, g.f.distance, false); g.err == nil {
+			g.err = g.v.frame(pk.Back(), g.f, uint32(w), uint32(h), gfx.TargetSurface)
+		}
+		if g.err != nil {
+			app.RequestQuit()
+		}
+	}})
+}
+func capture(o options) error {
+	dev, err := wgpu.Open(wgpu.Config{Backend: gfx.Backend(os.Getenv("GOD3_GFX_BACKEND"))})
+	if err != nil {
+		return err
+	}
+	defer dev.Close()
+	r, err := render.New(dev, config())
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	v, err := newView(r, o)
+	if err != nil {
+		return err
+	}
+	defer v.stream.close()
+	if err := r.PrewarmBuiltins(); err != nil {
+		return err
+	}
+	var p gfx.FramePacket
+	f := initial(o)
+	img := image.NewNRGBA(image.Rect(0, 0, o.w, o.h))
+	count := 1
+	if o.dir != "" {
+		if err := os.MkdirAll(o.dir, 0755); err != nil {
+			return err
+		}
+		count = o.frames
+	}
+	for i := range count {
+		p.Reset()
+		p.Frame = uint64(i + 1)
+		if err := v.stream.load(v, f.distance, true); err != nil {
+			return err
+		}
+		if err := v.frame(&p, f, uint32(o.w), uint32(o.h), gfx.TargetOffscreen); err != nil {
+			return err
+		}
+		for tries := 0; ; tries++ {
+			if err := r.Render(&p); err != nil {
+				return err
+			}
+			if err := r.ReadView(0, img.Pix); err != nil {
+				return err
+			}
+			if !r.Settled(0).Incomplete && r.Pipelines().Settled() {
+				break
+			}
+			if tries > 30 {
+				return fmt.Errorf("renderer did not settle")
+			}
+		}
+		if r.Stats().Shaders.ErrorDraws != 0 {
+			return fmt.Errorf("forest shader unavailable")
+		}
+		path := o.png
+		if o.dir != "" {
+			path = filepath.Join(o.dir, fmt.Sprintf("%05d.png", i))
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+		if err != nil {
+			return err
+		}
+		err = png.Encode(file, img)
+		ce := file.Close()
+		if err != nil {
+			return err
+		}
+		if ce != nil {
+			return ce
+		}
+		if i == 0 || i == count-1 {
+			lat, lon := course(o.lat, o.lon, o.bearing).location(f.distance, float64(v.l.path(f.distance)+f.side))
+			fmt.Printf("%.6f, %.6f | %.1f m terrain | %d instances | %d birds | %s\n", lat, lon, v.stream.ground(v.l.path(f.distance)+f.side, f.distance), len(p.Instances), o.birds+1, path)
+		}
+		if i+1 < count {
+			f.advance(1/float32(o.fps), 0, 0, false, v.stream.limit())
+		}
+	}
+	if o.autosave {
+		return saveFlight(o, f)
+	}
+	return nil
+}

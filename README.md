@@ -1,0 +1,80 @@
+# Canopy Flight
+
+Guide a trogon through a mountain rainforest in Brazil. The flight starts in the Serra do Mar, among palms, flowers and hanging vines. Leave the controls alone and the bird climbs above the canopy, follows the ridges and glides back into the trees. The default flock includes 135 other birds.
+
+[Watch the 12.5-second flight](media/flight.mp4)
+
+![A turquoise and red trogon gliding between sunlit rainforest trees](media/flight.png)
+
+## Fly
+
+On Linux x86-64, extract the binary archive and run `./canopy-flight` in a graphical session with a working Vulkan driver. The starting elevation tile and all models are built into the executable. Add `-offline` to prevent terrain downloads.
+
+To build from this checkout, run the following in the canopy-flight directory.
+
+```sh
+go run .
+```
+
+The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. The local renderer needs the RigidShaders and AppendStaticAt additions. A checkout of this repository alone needs those dependencies to build.
+
+| Control | Action |
+| --- | --- |
+| A / D or left / right | Bank and steer within the clearing |
+| W / S or up / down | Take control of altitude, from 5 to 62 metres above terrain |
+| Space or left Shift | Boost from 9 to 18 metres per second |
+| C | Cycle through three camera angles |
+| R | Centre the chase camera and resume automatic altitude |
+| P | Pause or resume |
+| K | Save the current flight |
+| Esc | Quit |
+
+The save slot lives under the user configuration directory at `canopy-flight/flight.json`. Use `-autosave` to update it on a normal exit. Use `-resume` to restore the route, forest seed, flock, elapsed animation, position, speed and camera. A resumed flight starts unpaused. The saved settings take precedence over route flags.
+
+## Explore
+
+```sh
+# Fly a different forest with more birds
+go run . -seed 56 -birds 320 -autosave
+
+# Continue using only locally available terrain
+go run . -resume -offline
+
+# Start 4,518 metres north of the default coordinates near a tile boundary
+go run . -heading 0 -distance 4518
+
+# Pick a starting latitude, longitude and bearing in degrees clockwise from north
+go run . -lat -23.282192225 -lon -45.043087006 -heading 8
+```
+
+The route follows a great circle with a winding local clearing. Steering stays within 3.1 metres of its centre. The demo has no free navigation, tree collision simulation or ecosystem simulation. Companion birds follow nine animated formations. Vegetation is planted procedurally on positive elevations, even where real land cover differs. Water uses a sea-level plane. Forest composition, weather and waterways are artistic choices. Only terrain height comes from geographic measurements.
+
+### Continuous terrain streaming
+
+The route has no programmed end distance. Longitude wraps at the date line. The Earth is finite and a great circle eventually returns to its starting area. Routes that approach the poles can reach the Web Mercator limit near 85.05 degrees. Choose another heading there.
+
+A worker reads zoom-12 Terrarium PNGs. It combines four neighbouring elevation samples in metres, including neighbours across tile edges. Native samples are about 35 metres apart at the starting latitude. The nearby 8-metre grid interpolates these measurements. Distant ridges sample the same dataset out to about 2 km.
+
+The Brazilian starting tile ships in the executable. The worker keeps 16 decoded tiles in memory. It caches up to 128 downloads under the user cache directory in `canopy-flight/terrain`. Choose a dedicated directory with `-cache DIR` or disable disk caching with `-cache=""`. Each online request to the public AWS bucket identifies a geographic tile. Offline mode uses the bundled tile and downloaded files. Missing coverage can stop a flight before the visible boundary because distant ridges need data ahead. The worker retries transient network failures while the flight uses its remaining buffer. Startup and capture time out if the next required section stays unavailable.
+
+### Rendering cost
+
+- Nine active 32-metre sections normally hold up to 2,970 main trees plus understory. A bounded channel queues up to four more generated sections. The render thread uploads new terrain and retires old meshes.
+- Separate near and far static batches share plant meshes. Each section has its own spatial index. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
+- Nearby birds animate seven parts. Birds farther than 32 metres ahead use one instance selected from 13 wing poses. Formation motion is calculated once per group.
+- The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. The supplied video uses fixed timesteps and does not measure interactive performance.
+
+## Capture and verify
+
+```sh
+go test ./...
+go test -race ./...
+go vet ./...
+go run . -offline -time 10 -png ridge.png
+go run . -offline -width 960 -height 540 -fps 24 -frames 300 -output frames
+ffmpeg -framerate 24 -i frames/%05d.png -c:v libx264 -crf 20 -pix_fmt yuv420p flight.mp4
+```
+
+Capture requires a graphics backend and refuses to overwrite PNGs. Use a fresh frame directory. Set `GOD3_GFX_BACKEND=vulkan` to select Vulkan explicitly. The tests exercise geographic coordinates, seed stability, cache limits, saves and streaming over 50 sections using a validating software device.
+
+See [terrain sources and credits](TERRAIN.md).
