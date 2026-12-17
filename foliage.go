@@ -89,8 +89,12 @@ func foliageMap(palm bool) *gfx.TextureData {
 // Average colours only over covered pixels to prevent black fringes.
 // Preserve fractional coverage for the texture sampler at distance.
 func leafMips(pix spray) *gfx.TextureData {
-	t := &gfx.TextureData{Label: "leaf spray", Width: texels, Height: texels, Format: gfx.FormatRGBA8UnormSRGB, Mips: [][]byte{pix}}
-	for size := texels; size > 1; size /= 2 {
+	return treeMips("leaf spray", texels, pix)
+}
+
+func treeMips(label string, width int, pix spray) *gfx.TextureData {
+	t := &gfx.TextureData{Label: label, Width: uint32(width), Height: uint32(width), Format: gfx.FormatRGBA8UnormSRGB, Mips: [][]byte{pix}}
+	for size := width; size > 1; size /= 2 {
 		next := make(spray, size*size)
 		for y := 0; y < size; y += 2 {
 			for x := 0; x < size; x += 2 {

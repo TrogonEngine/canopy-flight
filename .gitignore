@@ -3,3 +3,5 @@
 /frames/
 /captures/
 /dist/
+
+__pycache__/

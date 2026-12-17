@@ -108,6 +108,7 @@ func flower(r random) *geometry {
 }
 
 type nursery struct {
+	imports                                                    *[4]forestTree
 	fern                                                       gfx.MaterialID
 	stand                                                      gfx.MeshID
 	canopyMat                                                  [2]gfx.MaterialID
@@ -120,7 +121,7 @@ type nursery struct {
 	material, broad, palm                                      gfx.MaterialID
 }
 
-func (v *view) grow(l valley, grouped bool) nursery {
+func (v *view) grow(l valley, grouped, imported bool) nursery {
 	r := rng(l.seed)
 	trunks := [2]gfx.MeshID{v.upload(trunk(r, false, true)), v.upload(trunk(r, false, true))}
 	crowns := [3]gfx.MeshID{v.upload(crown(r, true)), v.upload(crown(r, true)), v.upload(crown(r, true))}
@@ -144,6 +145,9 @@ func (v *view) grow(l valley, grouped bool) nursery {
 		vines: vines, plants: plants, flowers: flowers, pebble: pebble,
 		material: v.wood, broad: v.foliageMaterial(false, false), palm: v.foliageMaterial(true, false), fern: v.foliageMaterial(true, true),
 	}
+	if imported && v.err == nil {
+		n.imports, v.err = v.loadTrees()
+	}
 	if grouped {
 		n.stand = v.upload(standMesh())
 		for i := range n.canopyMat {
@@ -156,6 +160,9 @@ func (n nursery) populate(chunk *grove, l valley) {
 	r := rng(l.seed + uint64(chunk.number)*0x9e3779b97f4a7c15)
 	trunks, crowns, simple, palmClose, palmFar, vines, plants, flowers, pebble := n.trunks, n.crowns, n.simple, n.palmClose, n.palmFar, n.vines, n.plants, n.flowers, n.pebble
 	start := float64(chunk.number * strip)
+	if n.imports != nil {
+		n.plantTrees(chunk, l)
+	}
 	add := func(id, low gfx.MeshID, root v3, s, a float32, c v3) {
 		t := at(root).Mul4(yaw(a)).Mul4(uniform(s))
 		mat := n.standMat
@@ -227,14 +234,28 @@ func (n nursery) populate(chunk *grove, l valley) {
 			if isPalm {
 				lowWood = wood
 			}
-			add(wood, lowWood, root, h, a, white.Mul(r.between(.63, 1.36)))
-			add(id, low, top, s, a, color)
+			brightness := r.between(.63, 1.36)
+			imported := n.imports != nil && !isPalm && (d < 16 && j%2 == 1 || d >= 16 && d < 40 && j%7 == 0)
+			if imported {
+				kind := int(a*29/tau) % len(treeNames)
+				n.putTree(chunk, kind, root, side, d, h*1.12, a, brightness)
+			} else {
+				add(wood, lowWood, root, h, a, white.Mul(brightness))
+				add(id, low, top, s, a, color)
+			}
+			// Decorations are anchored to the straight procedural trunks.
+			// Consume the same random draws for either tree type.
+			decorate := func(mesh gfx.MeshID, p v3, size float32, tint v3) {
+				if !imported {
+					add(mesh, 0, p, size, a, tint)
+				}
+			}
 			if !isPalm && d < 13 {
 				if r.Float32() < .5 {
-					add(vines, 0, top.Add(v3{-side * s * .65, 0, 0}), r.between(3.2, 8.2), a, r.choose(0x72a938, 0x578937))
+					decorate(vines, top.Add(v3{-side * s * .65, 0, 0}), r.between(3.2, 8.2), r.choose(0x72a938, 0x578937))
 				}
 				if r.Float32() < .38 {
-					add(flowers, 0, top.Add(v3{-side * s * .51, s * .33, 0}), s*.75, a, r.choose(0xff5a33, 0xfe5289, 0xffbf32))
+					decorate(flowers, top.Add(v3{-side * s * .51, s * .33, 0}), s*.75, r.choose(0xff5a33, 0xfe5289, 0xffbf32))
 				}
 			}
 			if d < 10 && j%2 == 0 {

@@ -72,7 +72,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	g := shape("pollen", pollen)
 	g.oval(v3{}, white, 0xffda70, 4)
 	v.mote = v.upload(g)
-	v.trees = v.grow(v.l, !o.individualTrees)
+	v.trees = v.grow(v.l, !o.individualTrees, !o.noImportedTrees)
 	if v.err != nil {
 		return nil, v.err
 	}

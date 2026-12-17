@@ -31,7 +31,7 @@ type options struct {
 	birds, w, h, frames, fps          int
 	lat, lon, bearing, start, seconds float64
 	offline, resume, autosave         bool
-	individualTrees                   bool
+	individualTrees, noImportedTrees  bool
 	cache                             string
 	saved                             *checkpoint
 	png, dir                          string
@@ -57,6 +57,7 @@ func main() {
 	flag.BoolVar(&o.noDOF, "no-dof", false, "disable depth of field")
 	flag.BoolVar(&o.noGrade, "no-grade", false, "disable vignette and colour adjustments")
 	flag.BoolVar(&o.noFog, "no-fog", false, "disable volumetric mist")
+	flag.BoolVar(&o.noImportedTrees, "no-imported-trees", false, "skip the four Poly Haven trees and their textures")
 	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")
 	flag.BoolVar(&o.offline, "offline", false, "only use bundled and cached elevation")
 	flag.StringVar(&o.cache, "cache", cacheDir(), "terrain cache directory, empty to disable")
