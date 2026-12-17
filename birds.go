@@ -10,13 +10,25 @@ import (
 type bird struct{ body, head, tail, arm, hand gfx.MeshID }
 
 func feather(g *geometry, a, b v3, w float32, c v3) {
-	side := b.Sub(a).Cross(up).Normalize()
-	mid := a.Add(b.Sub(a).Mul(.55))
-	end := a.Add(b.Sub(a).Mul(.93))
-	for _, k := range []float32{-1, 1} {
-		h := side.Mul(w * k)
-		g.quad(a, mid.Add(h), end.Add(h.Mul(.61)), b, c, true)
-		g.triangle(a, mid.Add(h.Mul(.08)).Add(up.Mul(.003)), b, c.Mul(1.28), true)
+	// Curved vanes meet at a raised shaft. Local UVs follow each
+	// feather independently so the fine barbs move with the wing.
+	delta := b.Sub(a)
+	side := delta.Cross(up).Normalize()
+	base := uint32(len(g.Vertices) / 12)
+	for j, width := range [...]float32{.21, .76, 1, .94, .79, .55, .06} {
+		t := float32(j) / 6
+		spine := a.Add(delta.Mul(t)).Add(up.Mul(w * .34 * sin(t*tau/2)))
+		for k := -1; k <= 1; k++ {
+			u := float32(k)
+			p := spine.Add(side.Mul(w * width * u)).Sub(up.Mul(w * width * abs(u) * .25))
+			n := up.Add(side.Mul(.4 * u)).Add(delta.Normalize().Mul((t - .5) * .24)).Normalize()
+			col := c.Mul(.67 + .33*t + .1*u)
+			g.Vertices = append(g.Vertices, p[0], p[1], p[2], n[0], n[1], n[2], float32(animal), u, col[0], col[1], col[2], t)
+			if j > 0 && k > -1 {
+				b := base + uint32(j*3+k+1)
+				g.Indices = append(g.Indices, b-4, b-3, b, b-4, b, b-1, b, b-3, b-4, b-1, b, b-4)
+			}
+		}
 	}
 }
 func (v *view) bird(hero bool) bird {
@@ -32,7 +44,7 @@ func (v *view) bird(hero bool) bird {
 		body.ovoid(v3{0, .043, .04}, v3{.157, .142, .4}, pitch(.12), rgb(0x009f88), 20)
 		body.oval(v3{0, .035, -.148}, v3{.179, .167, .18}, 0x063945, 18)
 		body.oval(v3{0, -.048, -.096}, v3{.17, .13, .097}, 0xfff4d2, 14)
-		head.oval(v3{}, v3{.165, .166, .176}, 0x007b6c, 22)
+		head.oval(v3{}, v3{.165, .166, .176}, 0x007b6c, 32)
 		head.oval(v3{0, -.02, -.077}, v3{.154, .127, .127}, 0x102236, 18)
 		head.oval(v3{0, .093, -.016}, v3{.148, .098, .16}, 0x00ae7e, 16)
 		head.stem(v3{0, -.014, -.177}, v3{0, -.049, -.332}, .071, .005, rgb(0xffba21), 10)
@@ -55,7 +67,7 @@ func (v *view) bird(hero bool) bird {
 		for i := -4; i <= 4; i++ {
 			x := float32(i) * .043
 			a := v3{x * .22, .055 - abs(x)*.33, 0}
-			b := v3{x, -.08, .82 - abs(x)*1.2}
+			b := v3{x, -.10, .93 - abs(x)*1.8}
 			feather(tail, a, b, .052, dark)
 			if abs(x) > .098 {
 				feather(tail, a.Add(b.Sub(a).Mul(.69)).Add(up.Mul(.003)), b.Add(up.Mul(.003)), .045, rgb(0xfff9dd))
@@ -90,20 +102,26 @@ func (v *view) bird(hero bool) bird {
 		for i := range 10 {
 			f := float32(i) / 9
 			a := v3{0, .025 - .035*f, -.115 + f*.21}
-			b := v3{.645 - .44*f*f, -.038 * f, .046 + .32*f}
+			b := v3{.645 - .44*f*f, -.062 * f, .046 + .32*f}
 			feather(tips, a, b, .053, []v3{rgb(0x091830), rgb(0x172949), rgb(0x213c57)}[i%3])
 			feather(tips, a.Add(up.Mul(.01)), a.Add(b.Sub(a).Mul(.46)).Add(up.Mul(.012)), .047, rgb(0x02677d))
 		}
 	} else {
-		body.ovoid(v3{}, v3{.15, .145, .398}, pitch(.15), white, 8)
-		head.ovoid(v3{}, v3{.152, .152, .16}, mgl32.Ident4(), white, 8)
-		head.stem(v3{0, 0, -.11}, v3{0, -.05, -.289}, .066, .003, rgb(0xffd330), 6)
-		tail.blade(v3{}, v3{0, -.04, .38}, v3{0, -.1, .83}, v3{.116, 0, 0}, white.Mul(.61))
-		wing.quad(v3{0, 0, -.16}, v3{.59, 0, -.114}, v3{.63, 0, .26}, v3{.049, 0, .341}, white, true)
-		wing.quad(v3{.15, .008, .085}, v3{.6, .008, .088}, v3{.61, .008, .193}, v3{.16, .008, .224}, rgb(0xffbc42), true)
-		for i := range 4 {
-			f := float32(i)
-			tips.blade(v3{0, 0, -.113 + .079*f}, v3{.3 - .054*f, 0, .051 + f*.056}, v3{.636 - .116*f, 0, .12 + f*.061}, v3{0, 0, .12}, rgb(0x1b5b95))
+		body.ovoid(v3{}, v3{.15, .145, .398}, pitch(.15), white, 14)
+		head.ovoid(v3{}, v3{.152, .152, .16}, mgl32.Ident4(), white, 14)
+		head.stem(v3{0, 0, -.11}, v3{0, -.05, -.289}, .066, .003, rgb(0xffd330), 9)
+		for _, side := range []float32{-1, 1} {
+			head.oval(v3{.132 * side, .014, -.071}, v3{.026, .038, .035}, 0x111827, 8)
+		}
+		for i := -2; i <= 2; i++ {
+			x := float32(i) * .058
+			feather(tail, v3{x * .4, 0, 0}, v3{x, -.115, .8 - abs(x)}, .053, white.Mul(.64))
+		}
+		for i := range 7 {
+			u := float32(i) / 6
+			feather(wing, v3{.55 * u, .035, -.17 + .055*u}, v3{.08 + .56*u, -.026, .32 - .11*u}, .088, white)
+			feather(wing, v3{.55 * u, .055, -.16 + .055*u}, v3{.07 + .57*u, .039, .125 - .06*u}, .072, rgb(0xffcf6b))
+			feather(tips, v3{0, .014, -.11 + .045*u}, v3{.61 - .36*u*u, -.044 * u, .07 + .29*u}, .082, rgb(0x3573b8))
 		}
 	}
 	m.body, m.head, m.tail, m.arm, m.hand = v.upload(body), v.upload(head), v.upload(tail), v.upload(wing), v.upload(tips)
@@ -128,8 +146,8 @@ func (v *view) fly(p *gfx.FramePacket, b bird, root matrix, phase, energy, look 
 // wing cycle into shared silhouettes so each distant bird costs one instance.
 func distantBird(stroke float32) *geometry {
 	g := shape("distant flock", animal)
-	g.ovoid(v3{0, .025, -.04}, v3{.15, .17, .49}, pitch(.15), white, 6)
-	g.triangle(v3{-.13, 0, .25}, v3{.13, 0, .25}, v3{0, -.08, 1.08}, white.Mul(.68), true)
+	g.ovoid(v3{0, .025, -.04}, v3{.15, .17, .49}, pitch(.15), white, 8)
+	g.blade(v3{0, 0, .18}, v3{0, -.02, .69}, v3{0, -.08, 1.08}, v3{.125, 0, 0}, white.Mul(.68))
 	lift := .10 + .69*stroke
 	for _, side := range []float32{-1, 1} {
 		root := v3{side * .06, .07, 0}

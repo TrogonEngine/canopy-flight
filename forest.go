@@ -124,7 +124,14 @@ func (v *view) grow(l valley) nursery {
 	palmClose, palmFar := v.upload(palm(r, true)), v.upload(palm(r, false))
 	vines, plants, flowers := v.upload(creeper(r)), v.upload(fern(r)), v.upload(flower(r))
 	stone := shape("moss stone", rock)
-	stone.ovoid(v3{}, v3{1, .71, .95}, pitch(.41), white, 8)
+	stone.ovoid(v3{}, v3{1, .71, .95}, pitch(.41), white, 16)
+	for i := 0; i < len(stone.Vertices); i += 12 {
+		p := stone.Vertices[i : i+12]
+		s := .94 + .08*sin(4*p[0]+3*p[1])*sin(3*p[2]-p[1])
+		p[0] *= s
+		p[1] *= s
+		p[2] *= s
+	}
 	pebble := v.upload(stone)
 	return nursery{
 		palmTrunk: v.upload(trunk(r, true, true)), distantTrunk: v.upload(trunk(r, false, false)),
@@ -167,13 +174,23 @@ func (n nursery) populate(chunk *grove, l valley) {
 			if root[1] <= 0 {
 				continue
 			}
+			if root[1] < 1.4 {
+				if j%3 == 0 {
+					add(pebble, 0, root, 1.63, .17*float32(j), rgb(0x7c745f))
+				} else {
+					add(plants, 0, root, 2.6, .57*float32(j), rgb(0x69954d))
+				}
+				if j%3 != 1 || root[1] < .29 {
+					continue
+				}
+			}
 			h := r.between(8, 22) + 2*sin(.83*x+float32(math.Mod(dist, 350))*.05)
 			a := r.between(0, tau)
 			s := min(h*r.between(.18, .36), d+1.45)
 			id := crowns[r.IntN(3)]
 			low := simple
 			color := r.choose(0x388b6b, 0x21766e, 0x579753, 0x25685c, 0x8ba948, 0x5a9455, 0x207d7a, 0x719840)
-			isPalm := r.Float32() < .26
+			isPalm := r.Float32() < .26 || root[1] < 2.7
 			if isPalm {
 				id, low = palmClose, palmFar
 				color = r.choose(0x83ad42, 0x669e45, 0x459864, 0x62a878)
@@ -187,7 +204,7 @@ func (n nursery) populate(chunk *grove, l valley) {
 			if isPalm {
 				wood = n.palmTrunk
 			}
-			if d > 16 {
+			if d > 16 && !isPalm {
 				wood = n.distantTrunk
 			}
 			add(wood, n.distantTrunk, root, h, a, white.Mul(r.between(.63, 1.36)))
@@ -209,6 +226,10 @@ func (n nursery) populate(chunk *grove, l valley) {
 			if d > 4 && d < 25 && j%2 == 0 {
 				add(simple, 0, root.Add(up.Mul(h*.23)), s*.72, a, v3{.035, .133, .069})
 				add(plants, 0, root.Add(up.Mul(.28)), s*.79, a, v3{.046, .178, .065})
+			}
+			if root[1] < 3.2 {
+				add(plants, 0, root, s*.82, a, v3{.08, .24, .05})
+				add(simple, 0, root.Add(up.Mul(1.1)), s*.57, -a, v3{.086, .29, .047})
 			}
 			chunk.trees++
 		}

@@ -18,13 +18,17 @@ import (
 //go:embed terrain/12-1535-2320.png
 var startTile []byte
 
+//go:embed terrain/12-1535-2323.png
+var coastTile []byte
+
 const (
-	radius   = 6371008.8
-	startLat = -23.282192225
-	startLon = -45.043087006
-	zoom     = 12
-	tiles    = 1 << zoom
-	pixels   = tiles * 256
+	radius                           = 6371008.8
+	coastLat, coastLon, coastHeading = -23.526847930535638, -45.03386878967285, 350
+	startLat                         = -23.282192225
+	startLon                         = -45.043087006
+	zoom                             = 12
+	tiles                            = 1 << zoom
+	pixels                           = tiles * 256
 )
 
 type route struct{ origin, front, right [3]float64 }
@@ -93,6 +97,9 @@ var tileClient = &http.Client{Timeout: 12 * time.Second}
 var errCoverage = errors.New("outside terrain coverage")
 
 func (a *atlas) fetch(k tileKey) (*tile, error) {
+	if k == (tileKey{1535, 2323}) {
+		return decodeTile(coastTile)
+	}
 	if k == (tileKey{1535, 2320}) {
 		return decodeTile(startTile)
 	}

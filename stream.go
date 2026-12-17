@@ -12,7 +12,28 @@ import (
 	"github.com/trogonengine/render"
 )
 
+// The horizon overlaps the streamed terrain. Near a coast, keep a matching
+// 8 m grid through the overlap and sample the same depths for distant surf.
+type shelf [81][41]float32
+
+func (b *shelf) bed(x, z float32) float32 {
+	u, w := clamp(x/8+20, 0, 40), clamp(z/8, 0, 80)
+	i, j := min(39, int(u)), min(79, int(w))
+	row := func(n int) float32 { return mix(b[n][i], b[n][i+1], u-float32(i)) }
+	h := mix(row(j), row(j+1), w-float32(j))
+	return mix(h, -20, clamp(max((abs(x)-120)/40, (z-540)/100), 0, 1))
+}
+
+// These clusters extend past the detailed forest over low, flat terrain.
+type stand struct {
+	x, y, z, radius float32
+	color           v3
+}
+
 type grove struct {
+	stands             []stand
+	shelf              *shelf
+	seascape           bool
 	number             int64
 	samples            [5][21]float32
 	near, far, grouped []gfx.Instance
@@ -42,25 +63,57 @@ func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove,
 	point := func(i, j int) v3 { return v3{float32((i - 10) * 8), g.samples[j][i], -float32(j * 8)} }
 	for j := range 4 {
 		for i := range 20 {
-			g.ground.quad(point(i, j), point(i+1, j), point(i+1, j+1), point(i, j+1), rgb(0x234c31), true)
+			color := rgb(0x234c31)
+			if g.samples[j][i] < 1.45 {
+				color = rgb(0xd7b376)
+			}
+			g.ground.quad(point(i, j), point(i+1, j), point(i+1, j+1), point(i, j+1), color, true)
 		}
 	}
 	if first || n%8 == 0 {
 		// Distant ridges use the same elevations at the native sample spacing.
 		g.horizon = shape("distant ridges", rock)
-		var line [101]v3
-		for j := range 52 {
+		var line [133]v3
+		span, rows := 50, 52
+		if g.samples[0][10] < 110 {
+			g.shelf = new(shelf)
+			span, rows = 66, 116
+		}
+		for j := range rows {
 			z := float64(j * 40)
+			if g.shelf != nil {
+				z = float64(min(j, 80)*8 + max(0, j-80)*40)
+			}
 			var previous v3
-			for i := range line {
-				x := float64((i - 50) * 40)
+			for i := range 2*span + 1 {
+				x := float64((i - span) * 40)
+				if g.shelf != nil {
+					u := min(20, max(-20, i-span))
+					x = float64(u*8 + (i-span-u)*40)
+				}
 				h, err := a.height(start+z, x)
 				if err != nil {
 					return nil, err
 				}
-				p := v3{float32(x), max(0, h) - float32((x*x+z*z)/(2*radius)) - .75, -float32(z)}
+				g.seascape = g.seascape || h < 1.5
+				drop := float32(.75)
+				if g.shelf != nil {
+					if j <= 80 && i >= span-20 && i <= span+20 {
+						g.shelf[j][i-span+20] = h
+						if h > 1.1 && (i+j)%2 == 0 && plants.groupDistant {
+							r := rng(l.seed + uint64(n*4+int64(j))*0x9e3779b97f4a7c15 + uint64(i))
+							g.stands = append(g.stands, stand{float32(x) + r.between(-3, 3), h + r.between(6, 13), -float32(z) + r.between(-3, 3), r.between(7, 12), r.choose(0x245039, 0x336546, 0x557642)})
+						}
+					}
+					drop = mix(.015, .75, clamp((h-2)/30, 0, 1))
+				}
+				p := v3{float32(x), h - float32((x*x+z*z)/(2*radius)) - drop, -float32(z)}
 				if i > 0 && j > 0 {
-					g.horizon.quad(previous, line[i], p, line[i-1], rgb(0x185849), true)
+					tint := rgb(0x185849)
+					if g.shelf != nil {
+						tint = rgb(0xd7b376)
+					}
+					g.horizon.quad(previous, line[i], p, line[i-1], tint, true)
 				}
 				previous = line[i]
 				line[i] = p
@@ -95,6 +148,9 @@ type region struct {
 const ahead = 7
 
 type stream struct {
+	stands      []stand
+	shelf       *shelf
+	hasSea      bool
 	cancel      context.CancelFunc
 	done        chan struct{}
 	queue       chan *grove
@@ -177,14 +233,17 @@ receive:
 		if v.err != nil {
 			return v.err
 		}
-		// Equal thresholds ensure a resumed capture picks the same level
+		// Distance-based blends keep resumed captures consistent
 		// as a continuous flight, without serializing camera history.
 		var levels []render.CellLOD
 		if len(g.far) > 0 {
-			levels = append(levels, render.CellLOD{Near: 40, Far: 40, Instances: g.far})
+			levels = append(levels, render.CellLOD{Near: 34, Far: 49, CrossFade: true, Instances: g.far})
 		}
 		if len(g.grouped) > 0 {
-			levels = append(levels, render.CellLOD{Near: 106, Far: 106, Instances: g.grouped})
+			levels = append(levels, render.CellLOD{Near: 95, Far: 117, CrossFade: true, Instances: g.grouped})
+		}
+		if len(g.near) > 0 {
+			levels = append(levels, render.CellLOD{Near: 142, Far: 166, CrossFade: true})
 		}
 		var err error
 		reg.cell, err = v.r.NewStaticCell(g.near, levels...)
@@ -209,6 +268,8 @@ receive:
 					return err
 				}
 			}
+			s.shelf, s.stands = g.shelf, g.stands
+			s.hasSea = g.seascape
 			s.horizon, s.horizonBase = g.horizonID, g.number
 			g.horizonID = 0
 		}
@@ -221,11 +282,31 @@ func (s *stream) ground(x float32, d float64) float32 {
 	k := min(int64(len(s.active)-1), max(0, n-s.active[0].number))
 	return s.active[k].height(x, float32(d-float64(s.active[k].number*strip)))
 }
-func (s *stream) limit() float64 { return float64((s.active[len(s.active)-1].number - 3) * strip) }
+
+// Even if the producer stalls, keep the next unloaded strip beyond
+// the 185 metre landscape cutoff.
+func (s *stream) limit() float64 { return float64((s.active[len(s.active)-1].number - 5) * strip) }
 func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 	s := &v.stream
 	if s.horizon != 0 {
-		p.Instances = append(p.Instances, v.instance(s.horizon, at(v3{0, 0, float32(d - float64(s.horizonBase*strip))}), white))
+		ridge := v.instance(s.horizon, at(v3{0, 0, float32(d - float64(s.horizonBase*strip))}), white)
+		ridge.Color[3] = float32(math.Mod(d, 10000))
+		p.Instances = append(p.Instances, ridge)
+		shift := float32(d - float64(s.horizonBase*strip))
+		for _, tree := range s.stands {
+			z := tree.z + shift
+			if z > 22 || z < -370 {
+				continue
+			}
+			// Grow the distant silhouette as detailed trees retire. Fade it
+			// before the next 256 m horizon window can replace this one.
+			extent := max((abs(tree.x)-45)/23, (-z-117)/47)
+			size := tree.radius * clamp(min(extent, (370+z)/65), 0, 1)
+			if size < .1 {
+				continue
+			}
+			p.Instances = append(p.Instances, gfx.Instance{Mesh: v.trees.simple, Material: v.trees.broad, Transform: at(v3{tree.x, tree.y, z}).Mul4(uniform(size)), Color: tree.color.Vec4(1)})
+		}
 	}
 	var placements [ahead + 2]render.CellPlacement
 	cells := placements[:0]
@@ -236,7 +317,9 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 			continue
 		}
 		shift := v3{0, 0, z}
-		p.Instances = append(p.Instances, v.instance(g.groundID, at(shift), white))
+		ground := v.instance(g.groundID, at(shift), white)
+		ground.Color[3] = float32(math.Mod(d, 10000))
+		p.Instances = append(p.Instances, ground)
 		cells = append(cells, render.CellPlacement{Cell: g.cell, Offset: shift})
 	}
 	_, err := v.r.AppendCells(p, cells)

@@ -130,3 +130,59 @@ func TestDistantGroupingOnlyChangesVisuals(t *testing.T) {
 		t.Fatal("unexpected crown count", after.trees, len(after.grouped))
 	}
 }
+
+func TestCoastalFlight(t *testing.T) {
+	dev := null.New(null.Config{Lag: 2})
+	defer func() {
+		if err := dev.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	r, err := render.New(dev, config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	o := options{lat: coastLat, lon: coastLon, bearing: coastHeading, seed: 17, birds: 135, offline: true}
+	v, err := newView(r, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.stream.close()
+	s := &v.stream
+	if !s.hasSea || s.shelf == nil || len(s.stands) == 0 || s.ground(0, 0) >= 0 || s.ground(-65, 0) <= 0 {
+		t.Fatal("expected a wooded beach and offshore starting point")
+	}
+	if s.ground(0, 0) != s.shelf.bed(0, 0) {
+		t.Fatal("shore samples disagree")
+	}
+	if err := r.PrewarmBuiltins(); err != nil {
+		t.Fatal(err)
+	}
+	var p gfx.FramePacket
+	f := initial(o)
+	for i := range 10 {
+		f.distance = float64(i * strip)
+		if err := s.load(v, f.distance, true); err != nil {
+			t.Fatal(err)
+		}
+		if float64((s.active[len(s.active)-1].number+1)*strip)-s.limit() <= 185 {
+			t.Fatal("next strip may appear inside the draw distance")
+		}
+		v.noFog, v.noAO = i%2 == 1, i%3 == 1
+		p.Reset()
+		p.Frame = uint64(i + 1)
+		if err := v.frame(&p, f, 640, 360, gfx.TargetOffscreen); err != nil {
+			t.Fatal(err)
+		}
+		if v.sea == nil || (p.Environment.Fog.Density == 0) != v.noFog || p.Environment.NoAO != v.noAO {
+			t.Fatal("ocean or independent effect switches missing")
+		}
+		if err := r.Render(&p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.horizonBase != 8 || len(s.stands) == 0 {
+		t.Fatal("failed to refresh coastal horizon")
+	}
+}

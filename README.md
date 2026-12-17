@@ -2,13 +2,13 @@
 
 Guide a trogon through a mountain rainforest in Brazil. The flight starts in the Serra do Mar, among palms, flowers and hanging vines. Leave the controls alone and the bird climbs above the canopy, follows the ridges and glides back into the trees. The default flock includes 135 other birds.
 
-[Watch the 12.5-second flight](media/flight.mp4)
+[Forest flight](media/flight.mp4) · [Coastal flight](media/coast.mp4) · [Coast still](media/coast.png)
 
 ![A turquoise and red trogon gliding between sunlit rainforest trees](media/flight.png)
 
 ## Fly
 
-On Linux x86-64, extract the binary archive and run `./canopy-flight` in a graphical session with a working Vulkan driver. The starting elevation tile and all models are built into the executable. Add `-offline` to prevent terrain downloads.
+On Linux x86-64, extract the binary archive and run `./canopy-flight` in a graphical session with a working Vulkan driver. Both starting elevation tiles and all models are built into the executable. Add `-offline` to prevent terrain downloads.
 
 To build from this checkout, run the following in the canopy-flight directory.
 
@@ -16,7 +16,7 @@ To build from this checkout, run the following in the canopy-flight directory.
 go run .
 ```
 
-The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. The local renderer needs RigidShaders, StaticCell, AppendCells and ClusterFoliage. A checkout of this repository alone needs those dependencies to build.
+The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. Use the local renderer and core with cell crossfades, ocean meshes, volumetric fog and configurable screen-space ambient occlusion. A checkout of this repository alone needs those dependencies to build.
 
 | Control | Action |
 | --- | --- |
@@ -34,6 +34,12 @@ The save slot lives under the user configuration directory at `canopy-flight/fli
 ## Explore
 
 ```sh
+# Follow the Brazilian shoreline with swells and breaking surf
+go run . -coast -offline
+
+# Inspect a frame without ambient occlusion, leaving volumetric fog enabled
+go run . -offline -no-ao -time 2 -png no-ao.png
+
 # Fly a different forest with more birds
 go run . -seed 56 -birds 320 -autosave
 
@@ -47,7 +53,11 @@ go run . -heading 0 -distance 4518
 go run . -lat -23.282192225 -lon -45.043087006 -heading 8
 ```
 
-The route follows a great circle with a winding local clearing. Steering stays within 3.1 metres of its centre. The demo has no free navigation, tree collision simulation or ecosystem simulation. Companion birds follow nine animated formations. Vegetation is planted procedurally on positive elevations, even where real land cover differs. Water uses a sea-level plane. Forest composition, weather and waterways are artistic choices. Only terrain height comes from geographic measurements.
+The route follows a great circle with a winding local clearing. Steering stays within 3.1 metres of its centre. The demo has no free navigation, tree collision simulation or ecosystem simulation. Companion birds follow nine animated formations. Vegetation is planted procedurally on positive elevations, even where real land cover differs. The engine displaces a moving ocean grid with five directional waves. Local terrain heights drive the colour of shallow water and the placement of surf. Reflections use the sky and sun. Forest composition, weather and waterways are artistic choices. Only terrain height comes from geographic measurements.
+
+### Compare the lighting
+
+The same forest frame shows [both effects on](media/ao-on.png), [ambient occlusion off](media/ao-off.png) and [volumetric fog off](media/fog-off.png). Use `-no-ao` and `-no-fog` independently. The forest material keeps its distance haze even with volumetric fog disabled. The denser mountain mist and lighter coastal mist use 14 samples per ray.
 
 ### Continuous terrain streaming
 
@@ -55,16 +65,16 @@ The route has no programmed end distance. Longitude wraps at the date line. The 
 
 A worker reads zoom-12 Terrarium PNGs. It combines four neighbouring elevation samples in metres, including neighbours across tile edges. Native samples are about 35 metres apart at the starting latitude. The nearby 8-metre grid interpolates these measurements. Distant ridges sample the same dataset out to about 2 km.
 
-The Brazilian starting tile ships in the executable. The worker keeps 16 decoded tiles in memory. It caches up to 128 downloads under the user cache directory in `canopy-flight/terrain`. Choose a dedicated directory with `-cache DIR` or disable disk caching with `-cache=""`. Each online request to the public AWS bucket identifies a geographic tile. Offline mode uses the bundled tile and downloaded files. Missing coverage can stop a flight before the visible boundary because distant ridges need data ahead. The worker retries transient network failures while the flight uses its remaining buffer. Startup and capture time out if the next required section stays unavailable.
+Each Brazilian starting tile ships in the executable. The worker keeps 16 decoded tiles in memory. It caches up to 128 downloads under the user cache directory in `canopy-flight/terrain`. Choose a dedicated directory with `-cache DIR` or disable disk caching with `-cache=""`. Each online request to the public AWS bucket identifies a geographic tile. Offline mode uses the bundled tiles and downloaded files. Missing coverage can stop a flight before the visible boundary because distant ridges need data ahead. The worker retries transient network failures while the flight uses its remaining buffer. Startup and capture time out if the next required section stays unavailable.
 
 ### Rendering cost
 
 - The generator paints two 512 × 512 textures at startup for broadleaf branches and palm fronds. The textures include stems, leaf veins and transparent gaps. The depth and colour passes use the same alpha threshold. Each smaller mip level averages leaf colours by coverage.
 - Nearby crowns use 54 curved sprays and distant crowns use 21 simpler sprays. Trunks use tapered cross sections, with smooth normals and procedural bark. The renderer shares these meshes across trees. Individual leaves add no simulation objects. Overlapping fronds still cost pixel work.
 - Nine active 32-metre sections normally hold up to 2,970 main trees plus understory. A bounded channel queues up to four more generated sections. The render thread uploads new terrain and retires old meshes.
-- Each section is a renderer cell with its own spatial indices. At 40 metres from the full section bounds it switches to simpler trees. From 106 metres the renderer draws groups of crowns generated on a 10-metre grid. Use `-individual-trees` to disable the last step. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
+- Each section is a renderer cell with its own spatial indices. The renderer blends to simpler trees at 34–49 metres from each section’s bounds and to grouped crowns at 95–117 metres. Sections fade out at 142–166 metres. Extra crown clusters extend the canopy along the coast. Use `-individual-trees` to disable grouping and the extra clusters. The crossfades can show a fine dither pattern. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
 - Nearby birds animate seven parts. Birds farther than 32 metres ahead use one instance selected from 13 wing poses. Formation motion is calculated once per group.
-- The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. The supplied video uses fixed timesteps and does not measure interactive performance.
+- The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. Each supplied video uses fixed timesteps and does not measure interactive performance.
 
 ## Capture and verify
 

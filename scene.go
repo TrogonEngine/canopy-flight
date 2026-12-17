@@ -16,15 +16,19 @@ var shader string
 const program = "canopy.forest"
 
 type view struct {
-	r               *render.Renderer
-	l               valley
-	stream          stream
-	material        gfx.MaterialID
-	hero, other     bird
-	distant         [13]gfx.MeshID
-	friends         []companion
-	dome, sea, mote gfx.MeshID
-	err             error
+	trees       nursery
+	noAO        bool
+	r           *render.Renderer
+	l           valley
+	stream      stream
+	material    gfx.MaterialID
+	hero, other bird
+	distant     [13]gfx.MeshID
+	friends     []companion
+	dome, mote  gfx.MeshID
+	sea         *render.Ocean
+	err         error
+	noFog       bool
 }
 
 func (v *view) upload(g *geometry) gfx.MeshID {
@@ -42,7 +46,7 @@ func config() render.Config {
 	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 64, ProbeSize: 16, RigidShaders: []string{program}}
 }
 func newView(r *render.Renderer, o options) (*view, error) {
-	v := &view{r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
+	v := &view{noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
 	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK")); err != nil {
 		return nil, err
 	}
@@ -61,19 +65,16 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		g.Indices[i], g.Indices[i+1] = g.Indices[i+1], g.Indices[i]
 	}
 	v.dome = v.upload(g)
-	g = shape("ocean", water)
-	g.quad(v3{-2400, 0, 80}, v3{2400, 0, 80}, v3{2400, 0, -2400}, v3{-2400, 0, -2400}, white, true)
-	v.sea = v.upload(g)
 	g = shape("pollen", pollen)
 	g.oval(v3{}, white, 0xffda70, 4)
 	v.mote = v.upload(g)
-	plants := v.grow(v.l)
-	plants.groupDistant = !o.individualTrees
+	v.trees = v.grow(v.l)
+	v.trees.groupDistant = !o.individualTrees
 	if v.err != nil {
 		return nil, v.err
 	}
 	terrain := &atlas{route: course(o.lat, o.lon, o.bearing), offline: o.offline, dir: o.cache}
-	v.stream.start(terrain, v.l, plants, o.start)
+	v.stream.start(terrain, v.l, v.trees, o.start)
 	if err := v.stream.load(v, o.start, true); err != nil {
 		v.stream.close()
 		return nil, err
@@ -83,8 +84,11 @@ func newView(r *render.Renderer, o options) (*view, error) {
 func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewTarget) error {
 	t, d := f.clock, f.distance
 	x := v.l.path(d) + f.side
-	floor := max(0, v.stream.ground(x, d))
+	ground := v.stream.ground(x, d)
+	floor := max(0, ground)
 	height := floor + f.alt + .14*sin(t*1.52)
+	// Drop lower over open water and climb smoothly approaching land.
+	height -= clamp(-ground/1.35, 0, 1) * min(5.7, max(0, f.alt-5)*.71)
 	heading := float32(math.Atan(float64(v.l.path(d-1)-v.l.path(d+1))*.5)) - .23*f.bank
 	rise := v.stream.ground(v.l.path(d+6), d+6) - v.stream.ground(v.l.path(d-6), d-6)
 	slope := clamp(rise/12, -.34, .34) * (1 - .78*clamp((f.alt-14)/17, 0, 1))
@@ -93,12 +97,36 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	focus := center.Add(v3{.27, .41 + .4*slope, -.45})
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
-	p.Environment = gfx.Environment{NoAO: true, NoContactShadows: true, Bloom: .095}
-	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: v3{.45, -.85, .22}}
+	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.18, Strength: 1.47, Bias: .034}, NoContactShadows: true, Bloom: .095}
+	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: v3{-.16, -.143, 1}}
+	if !v.noFog {
+		p.Environment.Fog = gfx.VolumetricFog{Density: mix(.005, .009, clamp(floor/30, 0, 1)), Color: v3{.083, .213, .235}, BaseHeight: floor + 10, Falloff: .052, Start: 5, Distance: 165, Sun: .044, Anisotropy: .58, NoiseScale: .032, Variation: .86, Steps: 14, Offset: v3{t * .56, 0, -float32(math.Mod(d, 32000))}}
+	}
 	p.Instances = append(p.Instances, v.instance(v.dome, at(eye).Mul4(uniform(4500)), white))
-	sea := v.instance(v.sea, mgl32.Ident4(), white)
-	sea.Color[3] = t
-	p.Instances = append(p.Instances, sea)
+	if v.stream.hasSea || floor < 110 {
+		if v.sea == nil {
+			var err error
+			v.sea, err = v.r.NewOcean(render.OceanConfig{Grid: 176, WindAngle: 3.17, Amplitude: 1.34})
+			if err != nil {
+				return err
+			}
+		}
+		ocean := render.OceanFrame{Seconds: float64(t), Center: v3{x, 0, 0}, Origin: [2]float64{0, -d}, Bed: func(east, z float32) float32 {
+			depth := v.stream.ground(east, d-float64(z))
+			edge := clamp((max(abs(east), abs(z)-100)-65)/21, 0, 1)
+			if edge == 0 {
+				return depth
+			}
+			distant := float32(-20)
+			if v.stream.shelf != nil {
+				distant = v.stream.shelf.bed(east, float32(d-float64(v.stream.horizonBase*strip))-z)
+			}
+			return mix(depth, distant, edge)
+		}}
+		if err := v.sea.Append(p, ocean); err != nil {
+			return err
+		}
+	}
 	if err := v.landscape(p, d); err != nil {
 		return err
 	}

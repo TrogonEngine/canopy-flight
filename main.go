@@ -21,6 +21,9 @@ import (
 )
 
 type options struct {
+	coast                             bool
+	noAO                              bool
+	noFog                             bool
 	seed                              uint64
 	birds, w, h, frames, fps          int
 	lat, lon, bearing, start, seconds float64
@@ -41,6 +44,9 @@ func main() {
 	flag.Float64Var(&o.bearing, "heading", 8, "starting direction clockwise from north")
 	flag.Float64Var(&o.start, "distance", 0, "start along the route in metres")
 	flag.Float64Var(&o.seconds, "time", 0, "advance animation in seconds at startup")
+	flag.BoolVar(&o.coast, "coast", false, "fly along the Brazilian coast")
+	flag.BoolVar(&o.noAO, "no-ao", false, "disable ambient occlusion")
+	flag.BoolVar(&o.noFog, "no-fog", false, "disable volumetric mist")
 	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")
 	flag.BoolVar(&o.offline, "offline", false, "only use bundled and cached elevation")
 	flag.StringVar(&o.cache, "cache", cacheDir(), "terrain cache directory, empty to disable")
@@ -61,6 +67,9 @@ func main() {
 	}
 }
 func run(o options) error {
+	if o.coast {
+		o.lat, o.lon, o.bearing = coastLat, coastLon, coastHeading
+	}
 	if o.resume {
 		if err := o.restore(); err != nil {
 			return err

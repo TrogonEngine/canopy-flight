@@ -2,6 +2,7 @@
 #include "lit_pass.wgsl"
 #include "material.wgsl"
 #include "mesh.wgsl"
+#include "screen_shadows.wgsl"
 struct Out {
  @builtin(position) @invariant clip: vec4<f32>,
  @location(0) world: vec3<f32>,
@@ -10,6 +11,7 @@ struct Out {
  @location(3) kind: f32,
  @location(4) time: f32,
  @location(5) uv: vec2<f32>,
+ @location(6) @interpolate(flat) fade: f32,
 };
 
 @vertex fn vs_main(v:VSIn)->Out{
@@ -20,7 +22,9 @@ struct Out {
  p.tint=v.tangent.xyz*v.color.rgb;
  p.kind=v.uv.x;
  p.time=v.color.w;
+ if v.uv.x==1.0 {p.time=v.tangent.w;}
  p.uv=v.uv;
+ p.fade=v.fade;
 #ifdef ALPHA_MASK
  p.kind=0.0;
 #endif
@@ -30,8 +34,9 @@ fn noise(p:vec2<f32>)->f32{
  let u=floor(p);
  let f=fract(p);
  let s=f*f*(vec2<f32>(3.0)-2.0*f);
- let k=dot(u,vec2<f32>(127.1,311.7));
- let a=fract(sin(vec4<f32>(k,k+127.1,k+311.7,k+438.8))*43758.545);
+ let x=vec4<f32>(u.x,u.x+1.0,u.x,u.x+1.0);
+ let y=vec4<f32>(u.y,u.y,u.y+1.0,u.y+1.0);
+ let a=fract(sin(x*127.1+y*311.7)*43758.545);
  return mix(mix(a.x,a.y,s.x),mix(a.z,a.w,s.x),s.y);
 }
 @fragment fn fs_main(v:Out)->@location(0) vec4<f32>{
@@ -39,6 +44,7 @@ fn noise(p:vec2<f32>)->f32{
  let sample=textureSample(base_color_tex,material_sampler,v.uv);
  if sample.a < material.alpha.x {discard;}
 #endif
+ if cell_hidden(v.clip.xy,v.fade) {discard;}
  let delta=v.world-frame.camera_pos.xyz;
  let d=length(delta);
  let dir=normalize(delta);
@@ -83,16 +89,31 @@ fn noise(p:vec2<f32>)->f32{
     }
 #endif
  }else if v.kind<1.5{
-    c=v.tint*(vec3<f32>(0.74,0.70,0.76)+vec3<f32>(1.04,0.88,0.66)*facing);
+    let wrap=max(0.0,0.42+0.58*n.y);
+    c=v.tint*(vec3<f32>(0.22,0.23,0.31)+vec3<f32>(0.58,0.65,0.67)*wrap+vec3<f32>(1.04,0.88,0.66)*facing);
+    if v.time<0.999 && d<14.0 {
+        let barb=sin(98.0*(v.time-0.14*abs(v.uv.y)));
+        let vein=1.0-smoothstep(0.018,0.065,abs(v.uv.y));
+        c*=0.85+0.13*barb+0.24*vein;
+        c+=v.tint.g*vec3<f32>(0.02,0.13,0.26)*pow(wrap,3.0);
+    }
     c+=vec3<f32>(0.08,0.15,0.14)*rim+0.062*pow(max(0.0,dot(reflect(dir,n),light)),13.0);
- }else if v.kind<2.5{
-    let p=v.world.xz;
-    let ripple=noise(p*vec2<f32>(2.0,9.0)+vec2<f32>(v.time,0.1*v.time));
-    c=mix(vec3<f32>(0.005,0.13,0.15),haze,0.17+ripple*0.18)+vec3<f32>(1.0,0.7,0.28)*smoothstep(0.72,0.9,ripple)*sun;
+ }else if v.kind>3.5{
+    let ground=vec2<f32>(v.world.x,v.world.z-v.time);
+    let patch=noise(ground*0.87)+0.43*noise(ground*6.5);
+    if v.tint.r>0.38 {
+        let sand=mix(vec3<f32>(0.13,0.084,0.044),vec3<f32>(0.91,0.68,0.42),smoothstep(0.04,0.68,v.world.y));
+        let scrub=vec3<f32>(0.018,0.097,0.047)*(0.36+patch);
+        c=mix(sand*(0.44+0.46*patch+0.043*sin(ground.x*6.0+patch*4.0)),scrub,smoothstep(0.81,1.64,v.world.y+0.16*patch));
+    } else {
+        c*=0.47+0.68*patch;
+    }
  }
+ let occlusion=screen_shadows(v.clip.xy).x;
+ c*=mix(0.32,1.0,occlusion);
  let low=mix(vec3<f32>(0.021,0.102,0.136),haze,clamp(0.21+0.79*dir.y,0.0,1.0));
  let mist=mix(low,haze,smoothstep(145.0,1600.0,d));
- let depth=1.0-exp(-max(0.0,d-8.0)*0.008);
+ let depth=1.0-exp(-max(0.0,d-36.0)*0.004);
  c=mix(c,mist,depth);
  let shaft=dir.x-0.68*dir.y;
  let beams=smoothstep(0.23,0.97,0.44+0.28*sin(shaft*37.0)+0.25*sin(shaft*77.0));

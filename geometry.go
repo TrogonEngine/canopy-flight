@@ -81,16 +81,28 @@ func (g *geometry) quad(a, b, c, d, tint v3, double bool) {
 	g.triangle(a, c, d, tint, double)
 }
 
-// An ellipsoid with flat facets. Its axis can be rotated independently.
+// Share rings and transform the ellipsoid gradient for smooth normals.
 func (g *geometry) ovoid(center, size v3, rot matrix, color v3, n int) {
-	point := func(i, j int) v3 {
-		a, b := float32(i)*tau/float32(n), float32(j)*tau/float32(n)-tau/4
-		v := v3{size[0] * cos(b) * cos(a), size[1] * sin(b), size[2] * cos(b) * sin(a)}
-		return rot.Mul4x1(v.Vec4(0)).Vec3().Add(center)
-	}
-	for j := 0; j < n/2; j++ {
+	base := uint32(len(g.Vertices) / 12)
+	for j := 0; j <= n/2; j++ {
+		b := float32(j)*tau/float32(n) - tau/4
 		for i := range n {
-			g.quad(point(i, j), point(i, j+1), point(i+1, j+1), point(i+1, j), color, false)
+			a := float32(i) * tau / float32(n)
+			x, y, z := cos(b)*cos(a), sin(b), cos(b)*sin(a)
+			p := rot.Mul4x1(v4{x * size[0], y * size[1], z * size[2], 0}).Vec3().Add(center)
+			normal := rot.Mul4x1(v4{x / size[0], y / size[1], z / size[2], 0}).Vec3().Normalize()
+			g.Vertices = append(g.Vertices, p[0], p[1], p[2], normal[0], normal[1], normal[2], g.kind, 0, color[0], color[1], color[2], 1)
+			if j == 0 {
+				continue
+			}
+			left, right := base+uint32((j-1)*n+i), base+uint32((j-1)*n+(i+1)%n)
+			row := uint32(n)
+			if j < n/2 {
+				g.Indices = append(g.Indices, left, left+row, right+row)
+			}
+			if j > 1 {
+				g.Indices = append(g.Indices, left, right+row, right)
+			}
 		}
 	}
 }
