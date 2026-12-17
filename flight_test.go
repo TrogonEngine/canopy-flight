@@ -105,6 +105,19 @@ func TestStreamingFlight(t *testing.T) {
 		if len(p.Instances) < 2000 || len(v.friends) != 135 {
 			t.Fatal("incomplete frame", i, len(p.Instances))
 		}
+		var stands int
+		for _, in := range p.Instances {
+			if in.Mesh != v.trees.stand {
+				continue
+			}
+			stands++
+			if in.Color[3] != 1 {
+				t.Fatal("travel distance changed alpha in the foliage depth pass", i, in.Color)
+			}
+		}
+		if stands == 0 {
+			t.Fatal("missing hillside forest", i)
+		}
 		if err := r.Render(&p); err != nil {
 			t.Fatal(err)
 		}
@@ -216,9 +229,10 @@ func TestMountainRelief(t *testing.T) {
 	if err := a.mountains(next, 8*strip); err != nil {
 		t.Fatal(err)
 	}
-	const row = 251 * 12
-	for i := row; i < 100*row; i += 12 {
-		a, b := g.horizon.Vertices[i+16*row:], next.horizon.Vertices[i:]
+	const row = ridgeWidth * 12
+	const shift = (8 * strip / ridgeStep) * row
+	for i := row; i < len(g.horizon.Vertices)-shift-row; i += 12 {
+		a, b := g.horizon.Vertices[i+shift:], next.horizon.Vertices[i:]
 		if a[7] != b[7] || abs(a[1]-b[1]) > .1 {
 			t.Fatal("moving ridge after a window shift")
 		}
@@ -231,26 +245,65 @@ func TestMountainRelief(t *testing.T) {
 
 func TestDistantForestStable(t *testing.T) {
 	a := atlas{route: course(startLat, startLon, 8), offline: true}
-	p := nursery{stand: 3, standMat: 5}
-	one, err := a.distantForest(0, 17, p)
+	p := nursery{stand: 3, canopyMat: [2]gfx.MaterialID{5, 6}}
+	first, next := &grove{}, &grove{number: 8}
+	if err := a.mountains(first, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.mountains(next, 8*strip); err != nil {
+		t.Fatal(err)
+	}
+	one, err := a.distantForest(first, 17, p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := a.distantForest(8, 17, p)
+	two, err := a.distantForest(next, 17, p)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Check the left slope against the indexed triangle planes, including
+	// negative coordinates and both sides of the diagonal.
 	positions := map[[2]float32]gfx.Instance{}
+	variants := map[gfx.MaterialID]int{}
+	var halves [2]int
+	m := first.horizon
+	point := func(i uint32) v3 {
+		v := m.Vertices[i*12:]
+		return v3{v[0], v[1], v[2]}
+	}
 	for _, in := range one {
-		positions[[2]float32{in.Transform[12], in.Transform[13]}] = in
+		root := in.Transform.Col(3).Vec3()
+		positions[[2]float32{root[0], root[2]}] = in
+		if root[0] > -86 {
+			continue
+		}
+		variants[in.Material]++
+		u, w := float64(root[0])/ridgeStep, -float64(root[2])/ridgeStep
+		i, j := math.Floor(u), math.Floor(w)
+		half := 0
+		if w-j > u-i {
+			half = 1
+		}
+		halves[half]++
+		k := ((int(j)+ridgeBehind)*(ridgeWidth-1)+int(i)+ridgeWidth/2)*6 + 3*half
+		tri := m.Indices[k : k+3]
+		a, b, c := point(tri[0]), point(tri[1]), point(tri[2])
+		normal := b.Sub(a).Cross(c.Sub(a)).Normalize()
+		if gap := abs(normal.Dot(root.Sub(a))); gap > .001 || normal[1] < .58 {
+			t.Fatalf("tree off the slope at %v, gap %.5f, normal %v", root, gap, normal)
+		}
+	}
+	if min(halves[0], halves[1], variants[5], variants[6]) < 500 {
+		t.Fatal("missing hillside coverage", halves, variants)
 	}
 	checked := 0
 	for _, in := range two {
 		if in.Transform[14] < -690 {
 			continue
 		}
-		prev, ok := positions[[2]float32{in.Transform[12], in.Transform[13]}]
-		if !ok || prev.Color != in.Color || abs(prev.Transform[14]+256-in.Transform[14]) > 1e-4 {
+		prev, ok := positions[[2]float32{in.Transform[12], in.Transform[14] - 256}]
+		prev.Transform[14] += 256
+		if !ok || prev.Transform != in.Transform || prev.Color != in.Color || prev.Material != in.Material {
 			t.Fatal("changed stand at horizon transition")
 		}
 		checked++

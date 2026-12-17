@@ -107,29 +107,10 @@ func flower(r random) *geometry {
 	return g
 }
 
-// Several overlapping lobes share one mesh in the outer forest.
-// Darken the sheltered underside where screen-space detail is too small.
-func standMesh() *geometry {
-	g := shape("distant canopy", canopy)
-	g.ovoid(v3{0, .11, 0}, v3{.85, .76, .85}, yaw(.7), white, 8)
-	for i := range 4 {
-		a := float32(i) * 2.4
-		g.ovoid(polar(a, .59, -.13+.05*float32(i)), v3{.57, .67, .52}, yaw(a), white.Mul(.84+.055*float32(i)), 6)
-	}
-	for i := 0; i < len(g.Vertices); i += 12 {
-		p := g.Vertices[i : i+12]
-		p[1] += .115 * sin(19*p[0]+9*p[2]) * cos(13*p[2]-p[1])
-		shade := .28 + .87*clamp(p[1]+.33, 0, 1)
-		for j := 8; j < 11; j++ {
-			p[j] *= shade
-		}
-	}
-	return g
-}
-
 type nursery struct {
 	fern                                                       gfx.MaterialID
 	stand                                                      gfx.MeshID
+	canopyMat                                                  [2]gfx.MaterialID
 	standMat                                                   gfx.MaterialID
 	groupDistant                                               bool
 	palmTrunk, distantTrunk                                    gfx.MeshID
@@ -139,7 +120,7 @@ type nursery struct {
 	material, broad, palm                                      gfx.MaterialID
 }
 
-func (v *view) grow(l valley) nursery {
+func (v *view) grow(l valley, grouped bool) nursery {
 	r := rng(l.seed)
 	trunks := [2]gfx.MeshID{v.upload(trunk(r, false, true)), v.upload(trunk(r, false, true))}
 	crowns := [3]gfx.MeshID{v.upload(crown(r, true)), v.upload(crown(r, true)), v.upload(crown(r, true))}
@@ -156,13 +137,20 @@ func (v *view) grow(l valley) nursery {
 		p[2] *= s
 	}
 	pebble := v.upload(stone)
-	return nursery{
-		stand: v.upload(standMesh()), standMat: v.material,
+	n := nursery{
+		standMat: v.material, groupDistant: grouped,
 		palmTrunk: v.upload(trunk(r, true, true)), distantTrunk: v.upload(trunk(r, false, false)),
 		trunks: trunks, crowns: crowns, simple: simple, palmClose: palmClose, palmFar: palmFar,
 		vines: vines, plants: plants, flowers: flowers, pebble: pebble,
 		material: v.wood, broad: v.foliageMaterial(false, false), palm: v.foliageMaterial(true, false), fern: v.foliageMaterial(true, true),
 	}
+	if grouped {
+		n.stand = v.upload(standMesh())
+		for i := range n.canopyMat {
+			n.canopyMat[i] = v.maskedLeaves(standMap(i == 1), gfx.WindBend{Flutter: .24}, true)
+		}
+	}
+	return n
 }
 func (n nursery) populate(chunk *grove, l valley) {
 	r := rng(l.seed + uint64(chunk.number)*0x9e3779b97f4a7c15)

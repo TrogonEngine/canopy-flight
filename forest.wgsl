@@ -28,7 +28,7 @@ struct Out {
  p.uv=v.uv;
  p.fade=v.fade;
 #ifdef ALPHA_MASK
- p.kind=0.0;
+ p.kind=select(0.0,2.0,v.tangent.w>1.5);
 #endif
  return p;
 }
@@ -66,21 +66,29 @@ fn noise(p:vec2<f32>)->f32{
    // Vertical rock strata and vegetation use a stable route-space projection.
    let raw=vec2<f32>(v.world.x,v.world.z-v.time);
    let q=vec2<f32>(0.86*raw.x+0.51*raw.y,0.86*raw.y-0.51*raw.x);
-   let shelf=noise(q*0.016+v.world.y*0.008);
-   let fissure=noise(q*0.085+vec2<f32>(v.world.y*0.014,shelf*3.6));
-   let grit=noise(q*0.36+v.world.y*0.07);
-   let fracture=noise(q*vec2<f32>(0.32,0.048)+vec2<f32>(shelf*2.1+fissure,v.world.y*0.06));
-   let cliff=smoothstep(0.31,0.69,1.0-n.y+0.19*fissure+0.11*shelf);
-   let trees=mix(vec3<f32>(0.012,0.054,0.042),vec3<f32>(0.105,0.238,0.065),shelf);
-   let granite=mix(vec3<f32>(0.093,0.085,0.084),vec3<f32>(0.55,0.48,0.39),fracture);
-   let strata=0.85+0.15*sin(v.world.y*0.6+q.x*0.084+2.9*fissure);
-   let surface=mix(trees,granite*strata,cliff)*(0.48+grit*0.83+fissure*0.27);
+   // Project the strata onto both vertical axes. A top-down projection
+   // alone smears the rock texture on steep slopes.
+   let shelf=noise(q*0.025+v.world.y*0.012);
+   let warp=noise(q*0.094+shelf*1.72);
+   let face=vec2<f32>(raw.x,v.world.y+raw.x*0.19);
+   let side=vec2<f32>(raw.y,v.world.y-raw.y*0.32);
+   let weight=n.x*n.x/max(0.001,dot(n.xz,n.xz));
+   let freq=vec2<f32>(0.26,0.114);
+   let cracks=mix(noise(face*freq+warp),noise(side*freq+warp),weight);
+   let vein=1.0-smoothstep(0.0,0.13,abs(cracks-0.47));
+   let grain=noise(q*0.73+vec2<f32>(0.31,-0.48)*v.world.y);
+   let fissure=0.45*cracks+0.33*warp+0.22*grain;
+   let cliff=smoothstep(0.36,0.62,1.0-n.y+0.24*fissure+0.10*shelf);
+   let trees=mix(vec3<f32>(0.006,0.032,0.026),vec3<f32>(0.078,0.193,0.063),shelf);
+   let granite=mix(vec3<f32>(0.043,0.044,0.049),vec3<f32>(0.39,0.34,0.29),smoothstep(0.21,0.82,fissure));
+   let strata=0.88+0.12*sin(v.world.y*1.41+q.x*0.23+4.6*warp)-0.39*vein;
+   let surface=mix(trees,granite*strata,cliff)*(0.4+grain*0.77+warp*0.48);
    let skyfill=vec3<f32>(0.30,0.44,0.61)*v.tint.r;
    let bounced=vec3<f32>(0.58,0.43,0.22)*max(0.0,dot(n,vec3<f32>(0.91,0.36,0.18)));
    let key=vec3<f32>(2.62,1.93,1.16)*max(0.0,dot(n,light));
    let lit=surface*(skyfill+key+bounced)*mix(0.4,1.0,screen_shadows(v.clip.xy).x);
-   let air=mix(vec3<f32>(0.058,0.185,0.255),haze,smoothstep(610.0,2350.0,d));
-   return vec4<f32>(mix(lit,air,1.0-exp(-0.00047*d)),1.0);
+   let air=mix(vec3<f32>(0.058,0.185,0.255),haze,smoothstep(610.0,1740.0,d));
+   return vec4<f32>(mix(lit,air,max(1.0-exp(-0.00074*d),smoothstep(1230.0,1740.0,d))),1.0);
  }
  if v.kind>4.5 {return vec4<f32>(v.tint*3.1,1.0);}
  let vis=canopy_visibility(v.world,n,v.clip.xy);
@@ -122,11 +130,11 @@ fn noise(p:vec2<f32>)->f32{
     }
     c+=vec3<f32>(0.08,0.15,0.14)*rim+0.062*pow(max(0.0,dot(reflect(dir,n),light)),13.0);
  }else if v.kind<2.5 {
-    let q=vec2<f32>(v.world.x,v.world.z-v.time)+vec2<f32>(0.27,-0.64)*v.world.y;
-    let clusters=noise(q*0.42)+0.56*noise(q*1.13)+0.27*noise(q*3.1);
-    let branches=0.15+1.53*smoothstep(0.46,1.42,clusters);
-    let indirect=vec3<f32>(0.19,0.35,0.47)+max(0.0,n.y)*vec3<f32>(0.37,0.45,0.31);
-    c=v.tint*(indirect*ao+vec3<f32>(1.67,1.32,0.75)*direct*facing)*(0.19+branches*0.84);
+#ifdef ALPHA_MASK
+    let indirect=vec3<f32>(0.28,0.45,0.57)*ao;
+    let key=vec3<f32>(1.90,1.55,0.72)*direct*(0.16+facing);
+    c=v.tint*sample.rgb*(indirect+key);
+#endif
  }else if v.kind>3.5{
     let ground=vec2<f32>(v.world.x,v.world.z-v.time);
     let patch=noise(ground*0.87)+0.43*noise(ground*6.5);
@@ -142,7 +150,7 @@ fn noise(p:vec2<f32>)->f32{
 
  let low=mix(vec3<f32>(0.021,0.102,0.136),haze,clamp(0.21+0.79*dir.y,0.0,1.0));
  let mist=mix(low,haze,smoothstep(145.0,1600.0,d));
- let depth=1.0-exp(-max(0.0,d-52.0)*0.0033);
+ let depth=1.0-exp(-max(0.0,d-52.0)*0.00085);
  c=mix(c,mist,depth);
  let shaft=dir.x-0.68*dir.y;
  let beams=smoothstep(0.23,0.97,0.44+0.28*sin(shaft*37.0)+0.25*sin(shaft*77.0));

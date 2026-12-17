@@ -117,25 +117,34 @@ func leafMips(pix spray) *gfx.TextureData {
 }
 
 func (v *view) foliageMaterial(palm, grounded bool) gfx.MaterialID {
+	bend := gfx.WindBend{Sway: .5, Flutter: .53}
+	if grounded {
+		bend = gfx.WindBend{Flutter: .28}
+	}
+	return v.maskedLeaves(foliageMap(palm), bend, false)
+}
+
+func (v *view) maskedLeaves(tex *gfx.TextureData, bend gfx.WindBend, distant bool) gfx.MaterialID {
 	if v.err != nil {
 		return 0
 	}
 	const cutoff = .39
-	tex := foliageMap(palm)
+
 	if err := render.PreserveAlphaCoverage(tex, cutoff); err != nil {
 		v.err = err
 		return 0
+	}
+	if distant {
+		// A grazing sheet can select the 1x1 mip even when it spans many
+		// pixels lengthwise. Its average alpha would draw a solid line.
+		tex.Mips[len(tex.Mips)-1][3] = 0
 	}
 	id, err := v.r.UploadTexture(tex)
 	if err != nil {
 		v.err = err
 		return 0
 	}
-	bend := gfx.WindBend{Sway: .5, Flutter: .53}
-	if grounded {
-		bend = gfx.WindBend{Flutter: .28}
-	}
-	m, err := v.r.CreateMaterial(&gfx.MaterialDesc{Wind: bend, Label: "foliage", Shader: program, Alpha: gfx.AlphaMask,
+	m, err := v.r.CreateMaterial(&gfx.MaterialDesc{Wind: bend, Label: tex.Label, NoCastShadows: distant, Shader: program, Alpha: gfx.AlphaMask,
 		Textures: gfx.MaterialTextures{BaseColor: id}, Params: gfx.MaterialParams{BaseColor: white.Vec4(1), AlphaCutoff: cutoff}})
 	v.err = err
 	return m

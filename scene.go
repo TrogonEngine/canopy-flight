@@ -74,8 +74,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	g = shape("pollen", pollen)
 	g.oval(v3{}, white, 0xffda70, 4)
 	v.mote = v.upload(g)
-	v.trees = v.grow(v.l)
-	v.trees.groupDistant = !o.individualTrees
+	v.trees = v.grow(v.l, !o.individualTrees)
 	if v.err != nil {
 		return nil, v.err
 	}
@@ -87,6 +86,9 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	}
 	return v, nil
 }
+
+var sunDirection = v3{-.16, -.22, 1}
+
 func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewTarget) error {
 	t, d := f.clock, f.distance
 	x := v.l.path(d) + f.side
@@ -109,7 +111,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
 	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .095}
-	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: v3{-.16, -.22, 1}, Shadows: !v.noShadows, ShadowDistance: 96}
+	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: sunDirection, Shadows: !v.noShadows, ShadowDistance: 96}
 	breeze := mgl32.Vec2{-5.9, -2.8}
 	if v.noWind {
 		breeze = mgl32.Vec2{}
@@ -124,8 +126,8 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		p.Environment.Wind = wind
 	}
 	if !v.noClouds {
-		p.Environment.Clouds = gfx.CloudLayer{BaseHeight: 1033, Thickness: 113, Density: .0085, Coverage: .313, Scale: 192, Distance: 1850, Steps: 16,
-			Offset: mgl32.Vec2{-breeze[0] * t, -float32(math.Mod(d, 192*1024)) - breeze[1]*t}}
+		p.Environment.Clouds = gfx.CloudLayer{BaseHeight: 1033, Thickness: 113, Density: .0048, Coverage: .296, Scale: 123, Distance: 1850, Steps: 16,
+			Offset: mgl32.Vec2{-breeze[0] * t, -float32(math.Mod(d, 123*1024)) - breeze[1]*t}}
 	}
 	if !v.noFog {
 		p.Environment.Fog = gfx.VolumetricFog{Density: mix(.005, .009, clamp(floor/30, 0, 1)), Color: v3{.083, .213, .235}, BaseHeight: floor + 10, Falloff: .052, Start: 5, Distance: 165, Sun: .044, Anisotropy: .58, NoiseScale: .032, Variation: .86, Steps: 14, Offset: v3{-breeze[0] * t * .14, 0, -float32(math.Mod(d, 32000)) - breeze[1]*t*.14}}

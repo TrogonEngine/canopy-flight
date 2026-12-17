@@ -26,28 +26,46 @@ func (b *shelf) bed(x, z float32) float32 {
 
 // Anchor every sample to a route lattice. Overlapping horizon windows
 // generate identical crowns, even when a saved flight starts mid-window.
-func (a *atlas) distantForest(n int64, seed uint64, plants nursery) ([]gfx.Instance, error) {
-	var out []gfx.Instance
-	for row := -2; row <= 62; row++ {
-		key := n*2 + int64(row)
+func (a *atlas) distantForest(g *grove, seed uint64, plants nursery) ([]gfx.Instance, error) {
+	out := make([]gfx.Instance, 0, 14000)
+	for row := -4; row*8 < firstBandEnd+8*strip; row++ {
+		key := g.number*4 + int64(row)
 		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
-		for col := -32; col <= 32; col++ {
-			x := float32(col*16) + r.between(-5, 5)
-			jitter := r.between(-5, 5)
-			distance := float64(key*16) - float64(jitter)
-			z := -float32(row*16) + jitter
-			scale, angle := r.between(10, 16), r.between(0, tau)
-			color := r.choose(0x255440, 0x32634a, 0x608044, 0x2a6556, 0x487840)
-			h, err := a.height(distance, float64(x))
-			if err != nil {
-				return nil, err
+		for col := -64; col <= 64; col++ {
+			x := float32(col*8) + r.between(-3.5, 3.5)
+			// Keep the same fractional position when the window shifts.
+			jitter := float32(r.IntN(7169)-3584) / 1024
+			z := -float32(row*8) + jitter
+			size, angle := r.between(10, 19), r.between(0, tau)
+			width := size * r.between(.76, 1.16)
+			color := r.choose(0x488959, 0x649e54, 0x8ba94b, 0x3e9073, 0x519552, 0x347964)
+			variant := 0
+			if width > size*1.03 {
+				variant = 1
 			}
-			lift := a.relief(float64(x), distance, h)
-			if lift > 54 || h < 1.45 {
+			var h float32
+			if g.shelf == nil {
+				root, ny, light := g.ridgeRoot(x, -z)
+				if ny < .58 {
+					continue
+				}
+				size *= .42 + .58*ramp(.58, .87, ny)
+				width *= .3 + .7*ramp(.58, .87, ny)
+				color = color.Mul(light)
+				h = root
+			} else {
+				distance := float64(key*8) - float64(jitter)
+				ground, err := a.height(distance, float64(x))
+				if err != nil {
+					return nil, err
+				}
+				h = ground + a.relief(float64(x), distance, ground)
+			}
+			if h < 1.45 {
 				continue
 			}
-			t := at(v3{x, h + lift + .56*scale, z}).Mul4(yaw(angle)).Mul4(uniform(scale))
-			out = append(out, gfx.Instance{Mesh: plants.stand, Material: plants.standMat, Transform: t, Color: color.Vec4(1)})
+			t := at(v3{x, h, z}).Mul4(yaw(angle)).Mul4(scale(width, size, width))
+			out = append(out, gfx.Instance{Mesh: plants.stand, Material: plants.canopyMat[variant], Transform: t, Color: color.Vec4(1)})
 		}
 	}
 	return out, nil
@@ -94,21 +112,19 @@ func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove,
 		}
 	}
 	if first || n%8 == 0 {
-		// Distant ridges use the same elevations at the native sample spacing.
-		g.horizon = shape("distant ridges", rock)
-		if plants.groupDistant {
-			var err error
-			g.stands, err = a.distantForest(n, l.seed, plants)
-			if err != nil {
-				return nil, err
-			}
-		}
 		if g.samples[0][10] >= 110 {
 			if err := a.mountains(g, start); err != nil {
 				return nil, err
 			}
 		} else if err := a.coastalHorizon(g, start); err != nil {
 			return nil, err
+		}
+		if plants.groupDistant {
+			var err error
+			g.stands, err = a.distantForest(g, l.seed, plants)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	plants.populate(g, l)
@@ -142,8 +158,37 @@ type region struct {
 
 const ahead = 7
 
+const (
+	standRange   = 718
+	standBand    = 64
+	firstBandEnd = 724 // Between the jittered rows centred at 720 and 728 m.
+)
+
+// Rows are generated in forward order. Keep the initial visible forest
+// together and index the next 256 metres in bands. This avoids copying
+// thousands of out-of-range instances into the frame at a window change.
+func (v *view) indexStands(stands []gfx.Instance) ([]*render.StaticBatch, error) {
+	if len(stands) == 0 {
+		return nil, nil
+	}
+	batches := make([]*render.StaticBatch, 0, 1+8*strip/standBand)
+	for limit := float32(firstBandEnd); limit <= firstBandEnd+8*strip; limit += standBand {
+		end := 0
+		for end < len(stands) && -stands[end].Transform[14] < limit {
+			end++
+		}
+		batch, err := v.r.NewStaticBatch(stands[:end])
+		if err != nil {
+			return nil, err
+		}
+		batches = append(batches, batch)
+		stands = stands[end:]
+	}
+	return batches, nil
+}
+
 type stream struct {
-	stands      *render.StaticBatch
+	stands      []*render.StaticBatch
 	shelf       *shelf
 	hasSea      bool
 	cancel      context.CancelFunc
@@ -264,7 +309,7 @@ receive:
 					return err
 				}
 			}
-			stands, err := v.r.NewStaticBatch(g.stands)
+			stands, err := v.indexStands(g.stands)
 			if err != nil {
 				return err
 			}
@@ -295,8 +340,13 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		p.Instances = append(p.Instances, ridge)
 		shift := float32(d - float64(s.horizonBase*strip))
 		first := len(p.Instances)
-		if err := v.r.AppendStaticAt(p, s.stands, v3{0, 0, shift}); err != nil {
-			return err
+		for i, batch := range s.stands {
+			if i > 0 && standRange+shift <= float32(firstBandEnd+(i-1)*standBand) {
+				break
+			}
+			if err := v.r.AppendStaticAt(p, batch, v3{0, 0, shift}); err != nil {
+				return err
+			}
 		}
 		// Only inspect the visible leaves of the spatial index.
 		write := first
@@ -304,17 +354,16 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 			in := &p.Instances[i]
 			x, z := abs(in.Transform[12]), -in.Transform[14]
 			near := max((x-47)/32, (z-113)/49)
-			far := min((500-x)/110, (718-z)/125)
+			far := min((500-x)/110, (standRange-z)/125)
 			weight := clamp(min(near, far), 0, 1)
 			if weight <= 0 {
 				continue
 			}
-			in.Color[3] = ridge.Color[3]
 			if weight < 1 {
 				// Taper the outer silhouette into the slope without a
 				// stippled outline against the sky.
 				fade := 1 - weight*weight*(3-2*weight)
-				in.Transform[13] -= in.Transform[5] * 1.65 * fade
+				in.Transform[13] -= in.Transform[5] * 1.12 * fade
 			}
 			if write != i {
 				p.Instances[write] = *in
@@ -342,6 +391,7 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 }
 
 func (a *atlas) coastalHorizon(g *grove, start float64) error {
+	g.horizon = shape("distant ridges", rock)
 	var line [133]v3
 	g.shelf = new(shelf)
 	tint := rgb(0xd7b376)
