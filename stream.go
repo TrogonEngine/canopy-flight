@@ -14,21 +14,23 @@ import (
 
 // The horizon overlaps the streamed terrain. Near a coast, keep a matching
 // 8 m grid through the overlap and sample the same depths for distant surf.
-type shelf [81][41]float32
+const shelfBehind = ridgeBehind
+
+type shelf [shelfBehind + 81][41]float32
 
 func (b *shelf) bed(x, z float32) float32 {
-	u, w := clamp(x/8+20, 0, 40), clamp(z/8, 0, 80)
-	i, j := min(39, int(u)), min(79, int(w))
+	u, w := clamp(x/8+20, 0, 40), clamp(z/8+shelfBehind, 0, shelfBehind+80)
+	i, j := min(39, int(u)), min(len(b)-2, int(w))
 	row := func(n int) float32 { return mix(b[n][i], b[n][i+1], u-float32(i)) }
 	h := mix(row(j), row(j+1), w-float32(j))
-	return mix(h, -20, clamp(max((abs(x)-120)/40, (z-540)/100), 0, 1))
+	return mix(h, -20, clamp(max((abs(x)-120)/40, (z-540)/100, (-z-400)/112), 0, 1))
 }
 
 // Anchor every sample to a route lattice. Overlapping horizon windows
 // generate identical crowns, even when a saved flight starts mid-window.
 func (a *atlas) distantForest(g *grove, seed uint64, plants nursery) ([]gfx.Instance, error) {
 	out := make([]gfx.Instance, 0, 14000)
-	for row := -4; row*8 <= standRange+8*strip+4; row++ {
+	for row := -standRear/8 - 1; row*8 <= standRange+8*strip+4; row++ {
 		key := g.number*4 + int64(row)
 		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
 		for col := -64; col <= 64; col++ {
@@ -89,7 +91,7 @@ func (g *grove) height(x, fwd float32) float32 {
 	return mix(row(j), row(j+1), w-float32(j))
 }
 
-func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove, error) {
+func (a *atlas) generate(n int64, l valley, plants nursery, withHorizon bool) (*grove, error) {
 	g := &grove{number: n, ground: shape("Serra do Mar", rock)}
 	start := float64(n * strip)
 	for j := range g.samples {
@@ -111,7 +113,7 @@ func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove,
 			g.ground.quad(point(i, j), point(i+1, j), point(i+1, j+1), point(i, j+1), color, true)
 		}
 	}
-	if first || n%8 == 0 {
+	if withHorizon {
 		if g.samples[0][10] >= 110 {
 			if err := a.mountains(g, start); err != nil {
 				return nil, err
@@ -156,9 +158,12 @@ type region struct {
 	cell                *render.StaticCell
 }
 
-const ahead = 7
+// The side cameras can look back across the corridor. Both ends of
+// the resident window cover the final foliage fade (166 m).
+var terrainWindow = render.StripWindow{Size: strip, Behind: 185, Ahead: 185, Prefetch: 1}
 
 const standRange = 718
+const standRear = 480
 
 type stream struct {
 	stands      *render.StaticBatch
@@ -169,6 +174,7 @@ type stream struct {
 	queue       chan *grove
 	failure     error // written before the worker closes queue
 	active      []region
+	placements  []render.CellPlacement
 	horizon     gfx.MeshID
 	horizonBase int64
 }
@@ -180,12 +186,13 @@ func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 	go func() {
 		defer close(s.done)
 		defer close(s.queue)
-		base := int64(math.Floor(start / strip))
-		for i := base - 1; ; {
+		window := terrainWindow.At(start)
+		for i := window.First; ; {
 			if ctx.Err() != nil {
 				return
 			}
-			chunk, err := a.generate(i, l, n, i == base)
+			horizon := i == window.Current || i > window.Current && i%8 == 0
+			chunk, err := a.generate(i, l, n, horizon)
 			if err != nil {
 				if ctx.Err() != nil {
 					return
@@ -214,9 +221,9 @@ func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 func (s *stream) close() { s.cancel(); <-s.done }
 
 func (s *stream) load(v *view, d float64, wait bool) error {
-	current := int64(math.Floor(d / strip))
+	window := terrainWindow.At(d)
 receive:
-	for len(s.active) == 0 || s.active[len(s.active)-1].number < current+ahead {
+	for len(s.active) == 0 || s.active[len(s.active)-1].number < window.Last {
 		var g *grove
 		if wait {
 			select {
@@ -271,7 +278,7 @@ receive:
 		g.ground, g.horizon, g.near, g.far, g.grouped = nil, nil, nil, nil, nil
 		s.active = append(s.active, reg)
 	}
-	for len(s.active) > 0 && s.active[0].number < current-1 {
+	for len(s.active) > 0 && s.active[0].number < window.First {
 		if err := v.r.DestroyMesh(s.active[0].groundID); err != nil {
 			return err
 		}
@@ -280,7 +287,7 @@ receive:
 	}
 	for i := range s.active {
 		g := &s.active[i]
-		if g.horizonID != 0 && g.number <= current {
+		if g.horizonID != 0 && g.number <= window.Current {
 			if s.horizon != 0 {
 				if err := v.r.DestroyMesh(s.horizon); err != nil {
 					return err
@@ -308,7 +315,7 @@ func (s *stream) ground(x float32, d float64) float32 {
 
 // Even if the producer stalls, keep the next unloaded strip beyond
 // the 185 metre landscape cutoff.
-func (s *stream) limit() float64 { return float64((s.active[len(s.active)-1].number - 5) * strip) }
+func (s *stream) limit() float64 { return terrainWindow.ForwardLimit(s.active[len(s.active)-1].number) }
 func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 	s := &v.stream
 	if s.horizon != 0 {
@@ -318,7 +325,7 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		shift := float32(d - float64(s.horizonBase*strip))
 		first := len(p.Instances)
 		lo := v3{-500, -math.MaxFloat32, -standRange}
-		hi := v3{500, math.MaxFloat32, math.MaxFloat32}
+		hi := v3{500, math.MaxFloat32, standRear}
 		if err := v.r.AppendStaticRange(p, s.stands, v3{0, 0, shift}, lo, hi); err != nil {
 			return err
 		}
@@ -327,8 +334,8 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		for i := first; i < len(p.Instances); i++ {
 			in := &p.Instances[i]
 			x, z := abs(in.Transform[12]), -in.Transform[14]
-			near := max((x-47)/32, (z-113)/49)
-			far := min((500-x)/110, (standRange-z)/125)
+			near := max((x-47)/32, (abs(z)-113)/49)
+			far := min((500-x)/110, (standRange-z)/125, (standRear+z)/125)
 			weight := clamp(min(near, far), 0, 1)
 			if weight <= 0 {
 				continue
@@ -346,20 +353,20 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		}
 		p.Instances = p.Instances[:write]
 	}
-	var placements [ahead + 2]render.CellPlacement
-	cells := placements[:0]
+	window := terrainWindow.At(d)
+	cells := s.placements[:0]
 	for i := range s.active {
 		g := &s.active[i]
-		z := float32(d - float64(g.number*strip))
-		if z > 48 || z < -185 {
+		if g.number < window.DrawFirst || g.number > window.DrawLast {
 			continue
 		}
-		shift := v3{0, 0, z}
+		shift := v3{0, 0, float32(d - float64(g.number*strip))}
 		ground := v.instance(g.groundID, at(shift), white)
 		ground.Color[3] = float32(math.Mod(d, 10000))
 		p.Instances = append(p.Instances, ground)
 		cells = append(cells, render.CellPlacement{Cell: g.cell, Offset: shift})
 	}
+	s.placements = cells
 	_, err := v.r.AppendCells(p, cells)
 	return err
 }
@@ -369,7 +376,7 @@ func (a *atlas) coastalHorizon(g *grove, start float64) error {
 	var line [133]v3
 	g.shelf = new(shelf)
 	tint := rgb(0xd7b376)
-	for j := range 116 {
+	for j := -shelfBehind; j < 116; j++ {
 		z := float64(min(j, 80)*8 + max(0, j-80)*40)
 		var previous v3
 		for i := range line {
@@ -381,11 +388,11 @@ func (a *atlas) coastalHorizon(g *grove, start float64) error {
 			}
 			g.seascape = g.seascape || h < 1.5
 			if j <= 80 && i >= 46 && i <= 86 {
-				g.shelf[j][i-46] = h
+				g.shelf[shelfBehind+j][i-46] = h
 			}
 			drop := mix(.015, .75, clamp((h-2)/30, 0, 1))
 			p := v3{float32(x), h + a.relief(x, start+z, h) - float32((x*x+z*z)/(2*radius)) - drop, -float32(z)}
-			if i > 0 && j > 0 {
+			if i > 0 && j > -shelfBehind {
 				g.horizon.quad(previous, line[i], p, line[i-1], tint, true)
 			}
 			previous = line[i]

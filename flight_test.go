@@ -94,7 +94,7 @@ func TestStreamingFlight(t *testing.T) {
 			t.Fatal(err)
 		}
 		active := v.stream.active
-		if len(active) != ahead+2 || active[0].number != int64(i)-1 || v.stream.limit() <= f.distance || v.stream.horizonBase != int64(i/8*8) {
+		if len(active) != 14 || active[0].number != int64(i)-6 || v.stream.limit() <= f.distance || v.stream.horizonBase != int64(i/8*8) {
 			t.Fatal("incorrect streaming window", i, len(active), v.stream.horizonBase)
 		}
 		p.Reset()
@@ -310,5 +310,61 @@ func TestDistantForestStable(t *testing.T) {
 	}
 	if checked < 100 {
 		t.Fatal("insufficient forest coverage")
+	}
+}
+
+// The side camera sees past the flight origin. In the original profile
+// clip the previous beach strip and its palms disappeared between frames
+// 40 and 41, when the strip origin passed 48 m behind the bird.
+func TestProfileShoreline(t *testing.T) {
+	dev := null.New(null.Config{})
+	defer dev.Close()
+	r, err := render.New(dev, config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	o := options{lat: coastLat, lon: coastLon, bearing: coastHeading, seed: 17, offline: true, profile: true}
+	v, err := newView(r, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.stream.close()
+	s := &v.stream
+	var p gfx.FramePacket
+	f := initial(o)
+	for _, distance := range []float64{15.9, 16.275, 18.525, 31.99, 32, 32.01, 255.99, 256, 256.01} {
+		f.distance = distance
+		f.clock = float32(distance / 9)
+		if err := s.load(v, distance, true); err != nil {
+			t.Fatal(err)
+		}
+		p.Reset()
+		if err := v.frame(&p, f, 1280, 720, gfx.TargetOffscreen); err != nil {
+			t.Fatal(err)
+		}
+		var palms int
+		drawn := map[gfx.MeshID]bool{}
+		for _, in := range p.Instances {
+			drawn[in.Mesh] = true
+			if in.Mesh == v.trees.palmTrunk && in.Transform[14] > float32(distance) && in.Transform[14] < float32(distance+strip) {
+				palms++
+			}
+		}
+		if distance < 32 && palms == 0 {
+			t.Errorf("no palms behind profile camera at %.3f m", distance)
+		}
+		for back := 0; back <= 160; back += 8 {
+			at := distance - float64(back)
+			n := int64(math.Floor(at / strip))
+			k := n - s.active[0].number
+			if k < 0 || k >= int64(len(s.active)) || !drawn[s.active[k].groundID] {
+				t.Fatalf("missing shore %d m behind camera at %.3f m", back, distance)
+			}
+			z := float32(at - float64(s.horizonBase*strip))
+			if abs(s.shelf.bed(-48, z)-s.ground(-48, at)) > .001 {
+				t.Fatalf("surf and terrain disagree at %.3f m", at)
+			}
+		}
 	}
 }

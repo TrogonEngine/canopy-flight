@@ -28,7 +28,7 @@ const (
 	ridgeStep   = 8
 	ridgeFine   = 640 / ridgeStep
 	ridgeWidth  = 2*(ridgeFine+(2000-640)/(2*ridgeStep)) + 1
-	ridgeBehind = 128 / ridgeStep
+	ridgeBehind = (standRear + 40) / ridgeStep
 	ridgeRows   = ridgeBehind + 2048/ridgeStep + 1
 )
 
