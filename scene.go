@@ -68,6 +68,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	g.oval(v3{}, white, 0xffda70, 4)
 	v.mote = v.upload(g)
 	plants := v.grow(v.l)
+	plants.groupDistant = !o.individualTrees
 	if v.err != nil {
 		return nil, v.err
 	}

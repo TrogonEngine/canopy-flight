@@ -16,7 +16,7 @@ To build from this checkout, run the following in the canopy-flight directory.
 go run .
 ```
 
-The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. The local renderer needs the RigidShaders and AppendStaticAt additions. A checkout of this repository alone needs those dependencies to build.
+The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. The local renderer needs RigidShaders, StaticCell, AppendCells and ClusterFoliage. A checkout of this repository alone needs those dependencies to build.
 
 | Control | Action |
 | --- | --- |
@@ -62,7 +62,7 @@ The Brazilian starting tile ships in the executable. The worker keeps 16 decoded
 - The generator paints two 512 × 512 textures at startup for broadleaf branches and palm fronds. The textures include stems, leaf veins and transparent gaps. The depth and colour passes use the same alpha threshold. Each smaller mip level averages leaf colours by coverage.
 - Nearby crowns use 54 curved sprays and distant crowns use 21 simpler sprays. Trunks use tapered cross sections, with smooth normals and procedural bark. The renderer shares these meshes across trees. Individual leaves add no simulation objects. Overlapping fronds still cost pixel work.
 - Nine active 32-metre sections normally hold up to 2,970 main trees plus understory. A bounded channel queues up to four more generated sections. The render thread uploads new terrain and retires old meshes.
-- Separate near and far static batches share plant meshes. Each section has its own spatial index. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
+- Each section is a renderer cell with its own spatial indices. At 40 metres from the full section bounds it switches to simpler trees. From 106 metres the renderer draws groups of crowns generated on a 10-metre grid. Use `-individual-trees` to disable the last step. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
 - Nearby birds animate seven parts. Birds farther than 32 metres ahead use one instance selected from 13 wing poses. Formation motion is calculated once per group.
 - The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. The supplied video uses fixed timesteps and does not measure interactive performance.
 

@@ -25,6 +25,7 @@ type options struct {
 	birds, w, h, frames, fps          int
 	lat, lon, bearing, start, seconds float64
 	offline, resume, autosave         bool
+	individualTrees                   bool
 	cache                             string
 	saved                             *checkpoint
 	png, dir                          string
@@ -40,6 +41,7 @@ func main() {
 	flag.Float64Var(&o.bearing, "heading", 8, "starting direction clockwise from north")
 	flag.Float64Var(&o.start, "distance", 0, "start along the route in metres")
 	flag.Float64Var(&o.seconds, "time", 0, "advance animation in seconds at startup")
+	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")
 	flag.BoolVar(&o.offline, "offline", false, "only use bundled and cached elevation")
 	flag.StringVar(&o.cache, "cache", cacheDir(), "terrain cache directory, empty to disable")
 	flag.BoolVar(&o.resume, "resume", false, "continue the flight saved with K")

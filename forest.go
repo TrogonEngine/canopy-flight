@@ -108,6 +108,7 @@ func flower(r random) *geometry {
 }
 
 type nursery struct {
+	groupDistant                                               bool
 	palmTrunk, distantTrunk                                    gfx.MeshID
 	trunks                                                     [2]gfx.MeshID
 	crowns                                                     [3]gfx.MeshID

@@ -110,3 +110,23 @@ func TestStreamingFlight(t *testing.T) {
 		}
 	}
 }
+
+func TestDistantGroupingOnlyChangesVisuals(t *testing.T) {
+	a := atlas{route: course(startLat, startLon, 8), offline: true}
+	plants := nursery{simple: 3, palmFar: 4, distantTrunk: 5, broad: 6}
+	before, err := a.generate(1, landscape(17), plants, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plants.groupDistant = true
+	after, err := a.generate(1, landscape(17), plants, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.trees != after.trees || before.samples != after.samples || !slices.Equal(before.near, after.near) || !slices.Equal(before.far, after.far) {
+		t.Fatal("grouping changed the forest or terrain")
+	}
+	if len(before.grouped) != 0 || len(after.grouped) == 0 || len(after.grouped) >= after.trees {
+		t.Fatal("unexpected crown count", after.trees, len(after.grouped))
+	}
+}

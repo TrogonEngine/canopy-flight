@@ -13,11 +13,11 @@ import (
 )
 
 type grove struct {
-	number          int64
-	samples         [5][21]float32
-	near, far       []gfx.Instance
-	trees           int
-	ground, horizon *geometry
+	number             int64
+	samples            [5][21]float32
+	near, far, grouped []gfx.Instance
+	trees              int
+	ground, horizon    *geometry
 }
 
 func (g *grove) height(x, fwd float32) float32 {
@@ -68,13 +68,28 @@ func (a *atlas) generate(n int64, l valley, plants nursery, first bool) (*grove,
 		}
 	}
 	plants.populate(g, l)
+	if plants.groupDistant && g.trees > 0 {
+		// The aggregate represents foliage only. Keep the original tree and
+		// terrain records independent of the view and the active detail level.
+		crowns := make([]gfx.Instance, 0, g.trees)
+		for _, in := range g.far {
+			if in.Mesh == plants.simple || in.Mesh == plants.palmFar {
+				crowns = append(crowns, in)
+			}
+		}
+		var err error
+		g.grouped, err = render.ClusterFoliage(crowns, 10, plants.simple, plants.broad)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return g, nil
 }
 
 type region struct {
 	*grove
 	groundID, horizonID gfx.MeshID
-	closeSet, farSet    *render.StaticBatch
+	cell                *render.StaticCell
 }
 
 const ahead = 7
@@ -162,16 +177,21 @@ receive:
 		if v.err != nil {
 			return v.err
 		}
+		// Equal thresholds ensure a resumed capture picks the same level
+		// as a continuous flight, without serializing camera history.
+		var levels []render.CellLOD
+		if len(g.far) > 0 {
+			levels = append(levels, render.CellLOD{Near: 40, Far: 40, Instances: g.far})
+		}
+		if len(g.grouped) > 0 {
+			levels = append(levels, render.CellLOD{Near: 106, Far: 106, Instances: g.grouped})
+		}
 		var err error
-		reg.closeSet, err = v.r.NewStaticBatch(g.near)
+		reg.cell, err = v.r.NewStaticCell(g.near, levels...)
 		if err != nil {
 			return err
 		}
-		reg.farSet, err = v.r.NewStaticBatch(g.far)
-		if err != nil {
-			return err
-		}
-		g.ground, g.horizon, g.near, g.far = nil, nil, nil, nil
+		g.ground, g.horizon, g.near, g.far, g.grouped = nil, nil, nil, nil, nil
 		s.active = append(s.active, reg)
 	}
 	for len(s.active) > 0 && s.active[0].number < current-1 {
@@ -207,6 +227,8 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 	if s.horizon != 0 {
 		p.Instances = append(p.Instances, v.instance(s.horizon, at(v3{0, 0, float32(d - float64(s.horizonBase*strip))}), white))
 	}
+	var placements [ahead + 2]render.CellPlacement
+	cells := placements[:0]
 	for i := range s.active {
 		g := &s.active[i]
 		z := float32(d - float64(g.number*strip))
@@ -215,13 +237,8 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		}
 		shift := v3{0, 0, z}
 		p.Instances = append(p.Instances, v.instance(g.groundID, at(shift), white))
-		batch := g.closeSet
-		if z < -45 {
-			batch = g.farSet
-		}
-		if err := v.r.AppendStaticAt(p, batch, shift); err != nil {
-			return err
-		}
+		cells = append(cells, render.CellPlacement{Cell: g.cell, Offset: shift})
 	}
-	return nil
+	_, err := v.r.AppendCells(p, cells)
+	return err
 }
