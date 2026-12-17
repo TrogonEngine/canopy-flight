@@ -13,24 +13,28 @@ import (
 //go:embed forest.wgsl
 var shader string
 
+//go:embed bird.wgsl
+var birdShader string
+
+const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
-	trees            nursery
-	noAO, noShadows  bool
-	noWind, noClouds bool
-	wood             gfx.MaterialID
-	r                *render.Renderer
-	l                valley
-	stream           stream
-	material         gfx.MaterialID
-	hero, other      bird
-	distant          [13]gfx.MeshID
-	friends          []companion
-	mote             gfx.MeshID
-	sea              *render.Ocean
-	err              error
-	noFog            bool
+	trees                   nursery
+	noAO, noShadows         bool
+	noWind, noClouds        bool
+	wood, plumage, flockMat gfx.MaterialID
+	r                       *render.Renderer
+	l                       valley
+	stream                  stream
+	material                gfx.MaterialID
+	hero, other             bird
+	distant                 [13]gfx.MeshID
+	friends                 []companion
+	mote                    gfx.MeshID
+	sea                     *render.Ocean
+	err                     error
+	noFog                   bool
 }
 
 func (v *view) upload(g *geometry) gfx.MeshID {
@@ -45,7 +49,7 @@ func (v *view) instance(id gfx.MeshID, t matrix, c v3) gfx.Instance {
 	return gfx.Instance{Mesh: id, Material: v.material, Transform: t, Color: c.Vec4(1)}
 }
 func config() render.Config {
-	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program}}
+	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
 }
 func newView(r *render.Renderer, o options) (*view, error) {
 	v := &view{noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
@@ -61,9 +65,8 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	if err != nil {
 		return nil, err
 	}
-	v.hero, v.other = v.bird(true), v.bird(false)
-	for i := range v.distant {
-		v.distant[i] = v.upload(distantBird(float32(i-6) / 6))
+	if err := v.setupBirds(); err != nil {
+		return nil, err
 	}
 	g := shape("pollen", pollen)
 	g.oval(v3{}, white, 0xffda70, 4)
@@ -79,6 +82,29 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		return nil, err
 	}
 	return v, nil
+}
+
+func (v *view) setupBirds() error {
+	r := v.r
+	var err error
+	if err := r.RegisterShader(r.MaterialProgram(birdProgram, birdShader)); err != nil {
+		return err
+	}
+	plumage := gfx.MaterialDesc{Shader: birdProgram, Label: "plumage", Params: gfx.MaterialParams{BaseColor: white.Vec4(1)}}
+	v.plumage, err = r.CreateMaterial(&plumage)
+	if err != nil {
+		return err
+	}
+	plumage.NoCastShadows = true
+	v.flockMat, err = r.CreateMaterial(&plumage)
+	if err != nil {
+		return err
+	}
+	v.hero, v.other = v.bird(true), v.bird(false)
+	for i := range v.distant {
+		v.distant[i] = v.upload(distantBird(float32(i-6) / 6))
+	}
+	return v.err
 }
 
 var sunDirection = v3{-.16, -.22, 1}
@@ -98,10 +124,12 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	rise := v.stream.ground(v.l.path(d+6), d+6) - v.stream.ground(v.l.path(d-6), d-6)
 	slope := clamp(rise/12, -.34, .34) * (1 - .78*clamp((f.alt-14)/17, 0, 1))
 	center := v3{x, height, 0}
-	eye := center.Add(yaw(heading*.68 + f.camera + .13*sin(t*.79)).Mul4x1(v4{1.13, 1.02 - slope*1.5, 2.81, 0}).Vec3())
+	eye := center.Add(yaw(heading*.68 + f.camera + .13*sin(t*.79)).Mul4x1(v4{1.26, 1.07 - slope*1.5, 2.94, 0}).Vec3())
 	// Lift the view toward the skyline once the bird clears the mountain canopy.
 	skyline := .338 * ramp(21, 34, f.alt) * ramp(250, 650, floor)
-	focus := center.Add(v3{.27, .41 + .4*slope + skyline, -.45})
+	// In profile the nearer wing sweeps toward the camera on the downstroke.
+	sideView := ramp(.1, 1.04, abs(f.camera))
+	focus := center.Add(v3{.27, .41 + .4*slope + skyline - sideView*(skyline+.21), -.45})
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
 	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .095}
@@ -155,7 +183,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	bank := -.63*f.bank + .23*sin(t*1.24+.86)
 	pose := at(center).Mul4(yaw(heading)).Mul4(pitch(.06 + slope*.55 + f.climb*.21)).Mul4(roll(bank))
 	energy := .055 + .6*clamp(1.2*sin(t*2.17+.04)+.1+f.climb*.63, 0, 1)
-	v.fly(p, v.hero, pose, t*11.5+.83, energy, -.51*cos(t*1.2)-.61, white)
+	v.fly(p, v.hero, pose, t*11.5+.83, energy, -.12-.42*cos(t*.72)-.19*sin(t*1.84)+.26*f.bank, white)
 	for i := range 115 {
 		a := float32(i)
 		z := float32(math.Mod(d+float64(i)*1.314, 29)) - 27

@@ -24,7 +24,6 @@ struct Out {
  p.tint=v.tangent.xyz*v.color.rgb;
  p.kind=v.uv.x;
  p.time=v.color.w;
- if v.uv.x==1.0 {p.time=v.tangent.w;}
  p.uv=v.uv;
  p.fade=v.fade;
 #ifdef ALPHA_MASK
@@ -109,16 +108,6 @@ fn noise(p:vec2<f32>)->f32{
     c+=v.tint*vec3<f32>(1.2,0.79,0.19)*rim*sun*direct;
     }
 #endif
- }else if v.kind<1.5{
-    let wrap=max(0.0,0.42+0.58*n.y);
-    c=v.tint*((vec3<f32>(0.22,0.23,0.31)+vec3<f32>(0.58,0.65,0.67)*wrap)*ao+vec3<f32>(1.04,0.88,0.66)*direct*facing);
-    if v.time<0.999 && d<14.0 {
-        let barb=sin(98.0*(v.time-0.14*abs(v.uv.y)));
-        let vein=1.0-smoothstep(0.018,0.065,abs(v.uv.y));
-        c*=0.85+0.13*barb+0.24*vein;
-        c+=v.tint.g*vec3<f32>(0.02,0.13,0.26)*pow(wrap,3.0);
-    }
-    c+=vec3<f32>(0.08,0.15,0.14)*rim+0.062*pow(max(0.0,dot(reflect(dir,n),light)),13.0);
  }else if v.kind<2.5 {
 #ifdef ALPHA_MASK
     let indirect=vec3<f32>(0.28,0.45,0.57)*ao;
