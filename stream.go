@@ -250,7 +250,11 @@ receive:
 		// as a continuous flight, without serializing camera history.
 		var levels []render.CellLOD
 		if len(g.far) > 0 {
-			levels = append(levels, render.CellLOD{Near: 34, Far: 49, CrossFade: true, Instances: g.far})
+			near, far := float32(34), float32(49)
+			if v.fast {
+				near, far = 20, 36
+			}
+			levels = append(levels, render.CellLOD{Near: near, Far: far, CrossFade: true, Instances: g.far})
 		}
 		if len(g.grouped) > 0 {
 			levels = append(levels, render.CellLOD{Near: 95, Far: 117, CrossFade: true, Instances: g.grouped})

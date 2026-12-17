@@ -27,6 +27,10 @@ struct BirdOut {
     p.local=v.pos;
     // Beaks, eyes and markings keep their own colours in a tinted flock.
     p.tint=v.tangent.xyz*select(v.color.rgb,vec3<f32>(1.0),p.part==5.0 || p.part==6.0);
+    if p.part==2.0 || p.part==3.0 || p.part==4.0 {
+        // Preserve dark flight feathers on colourful birds.
+        p.tint=v.tangent.xyz*mix(v.color.rgb,vec3<f32>(1.0),0.76);
+    }
     return p;
 }
 
@@ -56,31 +60,49 @@ struct BirdOut {
         let shaft=(1.0-smoothstep(0.015,0.045+width.x,x))*min(1.0,0.048/max(width.x,0.001));
         let edge=smoothstep(0.70,1.0,x);
         if v.part==3.0 {
-            let bands=cos(51.0*(t-0.026*x));
+            let bands=cos(66.0*(t-0.042*x+0.01*u));
             let mark=smoothstep(0.42,0.84,bands)*(1.0-smoothstep(0.09,0.18,width.y));
-            base=mix(base,vec3<f32>(0.52,0.61,0.57),0.34*mark*smoothstep(0.43,0.68,t));
+            base=mix(base,vec3<f32>(0.52,0.61,0.57),0.24*mark*smoothstep(0.23,0.59,t));
         }
         if v.part==4.0 {
             let white_tip=smoothstep(0.65,0.69,t-0.07*x);
             base=mix(base,vec3<f32>(0.92,0.89,0.79),white_tip);
         }
         base*=0.78+0.23*smoothstep(0.08,0.84,t)-0.22*edge+0.14*barbs*detail;
-        base+=vec3<f32>(0.09,0.095,0.082)*shaft*fine;
-        sheen=0.28+0.14*detail*barbs;
+        base+=vec3<f32>(0.045,0.049,0.04)*shaft*fine;
+        if dot(raw,eye)<0.0 && v.part==2.0 {
+            base=mix(base,vec3<f32>(0.082,0.103,0.14),0.65-0.25*t);
+        }
+        sheen=0.16+0.08*detail*barbs;
+        if v.part==7.0 {
+            base*=0.75+0.26*smoothstep(0.26,0.97,t)-0.15*edge;
+        }
         transmission=0.22+0.45*edge;
+    } else if v.part==10.0 {
+        let feather=cos(88.0*(t-0.21*abs(u)));
+        base*=0.95+0.08*feather*(1.0-smoothstep(0.02,0.08,width.y));
+        sheen=0.046;
     } else if v.part==6.0 {
         let highlight=textureSampleLevel(env_specular,clamp_sampler,reflect(-eye,n),0,0.0).rgb;
         return vec4<f32>(base*light.x+highlight*0.095*vis.x,1.0);
     } else if v.part==5.0 {
         sheen=0.56;
     } else {
+        if v.part==8.0 || v.part==9.0 {
+            let contour=t+0.095*(1.0+u)+0.002*sin(51.0*u);
+            let bib=1.0-smoothstep(-0.216,-0.2,contour);
+            let collar=1.0-smoothstep(0.011,0.02,abs(contour+0.177));
+            let belly=select(base*1.26,vec3<f32>(0.46,0.014,0.007),v.part==8.0);
+            let throat=mix(belly,vec3<f32>(0.008,0.021,0.034),bib);
+            base=mix(base,mix(throat,vec3<f32>(0.85,0.78,0.61),collar),1.0-smoothstep(-0.02,0.21,u));
+        }
         let q=v.local*vec3<f32>(176.0,154.0,95.0);
-        base*=1.0+0.08*fine*sin(q.x+sin(q.y))*cos(q.z+q.y);
+        base*=1.0+0.14*fine*sin(q.x+sin(q.y))*cos(q.z+q.y);
     }
     // Angle-dependent emerald to blue shift on the green mantle.
     let green=smoothstep(0.025,0.13,base.g-max(base.r,0.64*base.b));
     let grazing=1.0-clamp(dot(n,eye),0.0,1.0);
-    base=mix(base,vec3<f32>(base.r,0.89*base.g,base.b+0.27*base.g),green*grazing);
-    let c=plumage_light(base,n,eye,fibre,light,sheen+0.32*green,transmission);
+    base=mix(base,vec3<f32>(base.r,0.89*base.g,base.b+0.18*base.g),green*grazing);
+    let c=plumage_light(base,n,eye,fibre,light,sheen+0.11*green,transmission);
     return vec4<f32>(c,1.0);
 }

@@ -21,11 +21,13 @@ import (
 )
 
 type options struct {
+	overhead, midday, profile         bool
 	measured                          bool
 	coast                             bool
 	noWind, noClouds                  bool
 	noAO, noShadows                   bool
 	noFog                             bool
+	noRays, fullAir, fast             bool
 	noMotion, noDOF, noGrade          bool
 	seed                              uint64
 	birds, w, h, frames, fps          int
@@ -56,6 +58,12 @@ func main() {
 	flag.BoolVar(&o.noMotion, "no-motion-blur", false, "disable camera motion blur")
 	flag.BoolVar(&o.noDOF, "no-dof", false, "disable depth of field")
 	flag.BoolVar(&o.noGrade, "no-grade", false, "disable vignette and colour adjustments")
+	flag.BoolVar(&o.overhead, "overhead", false, "start with the high chase camera")
+	flag.BoolVar(&o.midday, "midday", false, "use a higher sun angle")
+	flag.BoolVar(&o.profile, "profile", false, "start with the side camera")
+	flag.BoolVar(&o.noRays, "no-rays", false, "disable enhanced volumetric sun shafts")
+	flag.BoolVar(&o.fullAir, "full-atmosphere", false, "trace the atmosphere at full output resolution")
+	flag.BoolVar(&o.fast, "fast", false, "render the scene at 75% resolution with smaller shadow and atmosphere budgets")
 	flag.BoolVar(&o.noFog, "no-fog", false, "disable volumetric mist")
 	flag.BoolVar(&o.noImportedTrees, "no-imported-trees", false, "skip the four Poly Haven trees and their textures")
 	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")
@@ -94,7 +102,7 @@ func run(o options) error {
 		return capture(o)
 	}
 	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60})
-	rp := render.NewPlugin(config())
+	rp := render.NewPlugin(o.rendererConfig())
 	g := &game{o: o, f: initial(o)}
 	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
 	if o.duration > 0 {
@@ -126,7 +134,11 @@ func initial(o options) flight {
 	if c := o.saved; c != nil {
 		return flight{distance: c.Distance, clock: c.Clock, alt: c.Alt, side: c.Side, camera: c.Camera, speed: c.Speed, bank: c.Bank, climb: c.Climb, angle: c.Angle, manual: c.Manual}
 	}
-	return flight{distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds)), speed: 9}
+	var angle float32
+	if o.profile {
+		angle = 1.04
+	}
+	return flight{camera: angle, angle: angle, distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds)), speed: 9}
 }
 
 // A slow climb opens a view of the ridges before descending under the canopy.
@@ -202,6 +214,15 @@ func (g *game) Build(app *core.App) error {
 				fmt.Println("Flight saved. Use -resume to continue.")
 			}
 		}
+		if press(platform.KeyB) {
+			g.v.overhead = !g.v.overhead
+		}
+		if press(platform.KeyH) {
+			g.v.midday = !g.v.midday
+		}
+		if press(platform.KeyG) {
+			g.v.noRays = !g.v.noRays
+		}
 		if press(platform.KeyM) {
 			g.v.noMotion = !g.v.noMotion
 		}
@@ -215,6 +236,7 @@ func (g *game) Build(app *core.App) error {
 			g.f.paused = !g.f.paused
 		}
 		if press(platform.KeyC) {
+			g.v.overhead = false
 			switch g.f.angle {
 			case 0:
 				g.f.angle = 1.04
@@ -225,6 +247,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyR) {
+			g.v.overhead = false
 			g.f.side = 0
 			g.f.manual = false
 			g.f.angle = 0
@@ -270,7 +293,7 @@ func capture(o options) error {
 		return err
 	}
 	defer dev.Close()
-	r, err := render.New(dev, config())
+	r, err := render.New(dev, o.rendererConfig())
 	if err != nil {
 		return err
 	}

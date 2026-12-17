@@ -2,11 +2,19 @@
 
 Guide a trogon through a mountain rainforest in Brazil. The flight starts in the Serra do Mar, among palms, flowers and hanging vines. Leave the controls alone and the bird climbs above the canopy, follows the ridges and glides back into the trees. The default flock includes 135 other birds.
 
+[New wingbeat in profile](media/profile.mp4) · [Shadows on waves](media/shadows.mp4) · [Forest light](media/rays.mp4) · [Bird close-up](media/profile.png) · [Coastal shadows](media/shadows.png)
+
+![The trogon and its companions flying through mist](media/rays.png)
+
+[Compare the same forest view with enhanced shafts disabled](media/rays-off.png)
+
+## Earlier captures
+
 [Flight through the new trees](media/trees.mp4) · [Tree models and credits](TREES.md) · [Earlier forest with camera effects](media/motion.mp4) · [Longer flight without camera effects](media/flight.mp4) · [Wingbeat in profile](media/plumage.mp4) · [Feather detail](media/plumage.png) · [Coast still](media/coast.png) · [Mountain still](media/mountain.png) · [Earlier coastal flight with the previous models](media/coast.mp4)
 
 ![A trogon gliding through the mixed forest](media/forest.png)
 
-Four CC0 trees from Poly Haven grow alongside the procedural broadleaf trees and palms. Use `-no-imported-trees` to fly the same route with the original forest. The new clip and cover image show the updated forest. Older clips and comparisons use the earlier trees.
+Four CC0 trees from Poly Haven grow alongside the procedural broadleaf trees and palms. Use `-no-imported-trees` to fly the same route with the original forest. These older captures document previous models and lighting settings.
 
 ## Fly
 
@@ -25,7 +33,10 @@ The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work]
 | A / D or left / right | Bank and steer within the clearing |
 | W / S or up / down | Take control of altitude, from 5 to 62 metres above terrain |
 | Space or left Shift | Boost from 9 to 18 metres per second |
-| C | Cycle through three camera angles |
+| C | Cycle through the chase camera and two side views |
+| B | Toggle the high chase camera |
+| H | Toggle a higher sun angle |
+| G | Toggle enhanced sun shafts when fog and sun shadows are on |
 | R | Centre the chase camera and resume automatic altitude |
 | M | Toggle camera motion blur |
 | F | Toggle depth of field |
@@ -43,6 +54,18 @@ A single PNG has no previous camera pose. To capture motion blur, render a seque
 ```sh
 go run . -offline -frames 72 -fps 24 -output flight-frames
 ```
+
+## Birds and their shadows
+
+Use the side camera to see the white collar, hooked bill, gold orbital ring, layered red breast and barred underwing. The trogon banks as its wrists fold and twist. The six closest companions share two sets of wing and tail meshes, with long forked tails or rounded fans. The colours and proportions are stylized.
+
+```sh
+go run . -offline -coast -profile
+go run . -offline -coast -time 2
+go run . -offline -overhead -midday
+```
+
+On the coast, look down and to the right of the trogon at two seconds. The wings cast a moving silhouette across the waves. Over the forest the shadow can land behind the chase camera or break up across leaves. Press B and H for a clearer view. The initial terrain selects the coastal lighting and camera height for the flight. The high camera and lighting switches are session settings.
 
 ## Explore
 
@@ -86,7 +109,7 @@ The cloud bank drifts between 1,033 and 1,146 metres. Four local wind corridors 
 | Under the canopy | [All effects](media/ao-on.png) | [`-no-ao`](media/ao-off.png) · [`-no-shadows`](media/shadows-off.png) · [`-no-wind`](media/wind-off.png) · [`-no-fog`](media/fog-off.png) |
 | Above the valley | [Cloud bank](media/mountain.png) | [`-no-clouds`](media/clouds-off.png) |
 
-The engine renders three 1,024-pixel sun shadow maps out to 96 metres, plus screen-space ambient occlusion and contact shadows. TrogonEngine supplies the sky, distance haze, moving clouds and volumetric mist through its reusable `render.HumidAtmosphere` profile. The flight passes ground height, time, wind and world origin to the engine. Mist uses up to 14 samples per ray and clouds use up to 16. Distance haze remains when `-no-fog` disables local mist.
+The engine renders three 1,024-pixel sun shadow maps out to 96 metres, plus screen-space ambient occlusion and contact shadows. TrogonEngine supplies the sky, distance haze, moving clouds and volumetric mist through its reusable `render.HumidAtmosphere` profile. The flight passes ground height, time, wind and world origin to the engine. Mist uses up to 24 samples per ray with enhanced shafts. Clouds use up to 16. The renderer checks shadow maps along the view ray and estimates light lost on the path towards the sun. A green tint near the ground approximates reflected light. Use `-no-rays` to disable the enhanced shafts or `-full-atmosphere` to disable the depth-aware half-resolution pass. Distance haze remains when `-no-fog` disables local mist.
 
 ### Continuous terrain streaming
 
@@ -98,11 +121,20 @@ Each Brazilian starting tile ships in the executable. The worker keeps 16 decode
 
 ### Rendering cost
 
+Use `-fast` for a 75% scene resolution along each axis, two 768-pixel shadow maps out to 62 metres, 13 mist samples, 10 cloud samples and a reduced camera blur budget. The first tree transition moves to 20–36 metres. The renderer separates off-camera rigid casters so they can shadow the view without drawing into the camera depth or colour passes.
+
+Measure a warmed flight at 960 × 540 with synchronous readback. Both commands use the same 12 poses per scene. Set `CANOPY_FULL_AIR=1` to measure full-resolution atmosphere.
+
+```sh
+GOD3_GFX_BACKEND=vulkan go test -run '^$' -bench BenchmarkFlightFrame -benchtime=12x .
+CANOPY_FAST=1 GOD3_GFX_BACKEND=vulkan go test -run '^$' -bench BenchmarkFlightFrame -benchtime=12x .
+```
+
 - The generator paints two 512 × 512 textures at startup for broadleaf branches and palm fronds. With grouping enabled it also paints two hillside tree profiles, one with a broad crown and one with layered branches. The textures include stems, leaf veins and transparent gaps. The depth and colour passes use the same alpha threshold. Each smaller mip level averages leaf colours by coverage and protects the cutout silhouettes.
 - Nearby procedural crowns use 54 curved sprays and distant crowns use 21 simpler sprays. Trunks use tapered cross sections, with smooth normals and procedural bark. The renderer shares these meshes across trees. Individual leaves add no simulation objects. Overlapping fronds still cost pixel work.
 - Nine active 32-metre sections normally hold up to 3,186 main trees plus understory, including up to 24 additional trees per section. A bounded channel queues up to four more generated sections. The render thread uploads new terrain and retires old meshes.
 - Each section is a renderer cell with its own spatial indices. The renderer blends to simpler trees at 34–49 metres from each section’s bounds and to grouped crowns at 95–117 metres. Sections fade out at 142–166 metres. A spatially indexed layer extends the canopy across the slopes and coast up to 718 metres ahead. The renderer uses `AppendStaticRange` to skip tree groups outside the moving window before copying them to the frame. Each distant hillside tree shares a 16-triangle mesh with three intersecting sheets and a tilted upper layer. The cutouts can still look flat at grazing angles. Open beaches retain distant palm trunks. Use `-individual-trees` to disable grouping and the extra clusters. The crossfades can show a fine dither pattern. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
-- The bird material uses TrogonEngine’s `plumage.wgsl` for sky reflections, highlights along the feathers and backlighting through thin edges. Press C to change the viewing angle. The trogon and companions up to 12 metres ahead cast shadows. Birds farther ahead still receive shadows.
+- The bird material uses TrogonEngine’s `plumage.wgsl` for sky reflections, highlights along the feathers and backlighting through thin edges. Press C to change the viewing angle. The trogon and companions up to 58 metres ahead cast shadows when the receiver is within the active shadow range. Birds farther ahead still receive shadows.
 - Nearby birds animate seven parts. Birds farther than 32 metres ahead use one instance selected from 13 wing poses. Formation motion is calculated once per group.
 - The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. Each supplied video uses fixed timesteps and does not measure interactive performance.
 

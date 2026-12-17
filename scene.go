@@ -20,6 +20,7 @@ const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
+	overhead, midday         bool
 	trees                    nursery
 	noAO, noShadows          bool
 	noWind, noClouds         bool
@@ -28,13 +29,16 @@ type view struct {
 	l                        valley
 	stream                   stream
 	material                 gfx.MaterialID
-	hero, other              bird
+	hero                     bird
+	other                    [3]bird
+	coastal                  bool
 	distant                  [13]gfx.MeshID
 	friends                  []companion
 	mote                     gfx.MeshID
 	sea                      *render.Ocean
 	err                      error
 	noFog                    bool
+	noRays, fullAir, fast    bool
 	noMotion, noDOF, noGrade bool
 }
 
@@ -50,10 +54,26 @@ func (v *view) instance(id gfx.MeshID, t matrix, c v3) gfx.Instance {
 	return gfx.Instance{Mesh: id, Material: v.material, Transform: t, Color: c.Vec4(1)}
 }
 func config() render.Config {
-	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
+	return render.Config{SeparateShadowCasters: true, AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
 }
+func (o options) rendererConfig() render.Config {
+	cfg := config()
+	if o.fast {
+		cfg.ResolutionScale = .75
+		cfg.ShadowSize = 768
+		cfg.Cascades = 2
+	}
+	return cfg
+}
+
 func newView(r *render.Renderer, o options) (*view, error) {
-	v := &view{noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade, noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
+	v := &view{
+		overhead: o.overhead, midday: o.midday,
+		noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade,
+		noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows,
+		noAO: o.noAO, noFog: o.noFog, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
+		r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds),
+	}
 	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK")); err != nil {
 		return nil, err
 	}
@@ -82,6 +102,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		v.stream.close()
 		return nil, err
 	}
+	v.coastal = v.stream.hasSea
 	return v, nil
 }
 
@@ -101,14 +122,17 @@ func (v *view) setupBirds() error {
 	if err != nil {
 		return err
 	}
-	v.hero, v.other = v.bird(true), v.bird(false)
+	v.hero = v.bird(true, 0)
+	for i := range v.other {
+		v.other[i] = v.bird(false, i)
+	}
 	for i := range v.distant {
 		v.distant[i] = v.upload(distantBird(float32(i-6) / 6))
 	}
 	return v.err
 }
 
-var sunDirection = v3{-.16, -.22, 1}
+var sunDirection = v3{-.49, -.36, 1}
 
 func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewTarget) error {
 	t, d := f.clock, f.distance
@@ -131,10 +155,28 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	// In profile the nearer wing sweeps toward the camera on the downstroke.
 	sideView := ramp(.1, 1.04, abs(f.camera))
 	focus := center.Add(v3{.27, .41 + .4*slope + skyline - sideView*(skyline+.21), -.45})
+	if v.coastal {
+		eye[1] += .64 * (1 - sideView)
+		focus[1] -= .36 * (1 - sideView)
+	}
+	// Follow the head in profile, leaving room for the near wing to fold.
+	eye = center.Add(eye.Sub(center).Mul(1 - .17*sideView))
+	eye[1] -= .32 * sideView
+	focus = focus.Add(v3{-.19, -.16, .29}.Mul(sideView))
+	if v.overhead {
+		eye = center.Add(v3{.36, 4.8, 2.71})
+		focus = center.Add(v3{0, 0, -.46})
+	}
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, Lens: v.flightLens(f, h, -view.Mul4x1(center.Vec4(1))[2]), View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
 	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .095}
 	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: sunDirection, Shadows: !v.noShadows, ShadowDistance: 96}
+	if v.coastal {
+		p.Sun.Direction = v3{.22, -.81, -1}
+	}
+	if v.midday {
+		p.Sun.Direction = v3{.17, -1, -.38}
+	}
 	breeze := mgl32.Vec2{-5.9, -2.8}
 	if v.noWind {
 		breeze = mgl32.Vec2{}
@@ -149,6 +191,19 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		p.Environment.Wind = wind
 	}
 	weather := render.HumidAtmosphere(1033)
+	p.Environment.HalfResolutionAtmosphere = !v.fullAir
+	weather.Fog.Variation = .62
+	weather.Fog.Start = 4.6
+	if !v.noRays && !v.noShadows {
+		weather.Fog.SunShafts = v3{4.9, 2.98, 1.28}
+		weather.Fog.Steps = 24
+	}
+	weather.Fog.GroundBounce = v3{.075, .17, .095}
+	if v.fast {
+		p.Sun.ShadowDistance = 62
+		weather.Fog.Steps = 13
+		weather.Clouds.Steps = 10
+	}
 	weather.Apply(&p.Environment, render.AtmosphereFrame{
 		GroundHeight: floor, Origin: [2]float64{0, -d}, Seconds: float64(t),
 		NoClouds: v.noClouds, NoFog: v.noFog,
@@ -201,6 +256,9 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 // region and scale the lens footprint with the output resolution.
 func (v *view) flightLens(f flight, height uint32, focus float32) gfx.LensEffects {
 	var l gfx.LensEffects
+	if v.fast && (!v.noMotion || !v.noDOF) {
+		l.SamplePairs = 2
+	}
 	if !v.noMotion && !f.paused {
 		l.Origin[2] = -f.distance
 		l.MotionBlur = .58
