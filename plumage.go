@@ -25,21 +25,37 @@ func torso(g *geometry, hero bool) {
 		{.365, -.025, .07, .069, .05},
 		{.429, -.041, .016, .021, .012},
 	}
-	sides := 14
-	if hero {
-		sides = 36
+	if !hero {
+		contourMesh(g, sections, 14, flockBreast, white)
+		return
 	}
+	keys := []contour{
+		{-.476, .061, .015, .014, .017},
+		{-.425, .043, .102, .109, .108},
+		{-.357, .037, .15, .153, .172},
+		{-.245, .029, .185, .184, .218},
+		{-.125, .016, .193, .178, .225},
+		{.016, .007, .179, .154, .197},
+		{.148, -.002, .151, .127, .157},
+		{.287, -.008, .114, .092, .099},
+		{.394, -.019, .084, .064, .058},
+		{.468, -.025, .015, .017, .016},
+	}
+	rings := smoothContour(keys, 3)
+	contourMesh(g, rings, 44, breast, rgb(0x165944))
+	down(g, rings, false)
+}
+
+func contourMesh(g *geometry, sections []contour, sides int, part float32, color v3) {
 	for j, c := range sections {
 		for i := range sides {
 			a := float32(i) * tau / float32(sides)
 			p := c.point(a)
 			dz := sections[min(j+1, len(sections)-1)].point(a).Sub(sections[max(j-1, 0)].point(a))
 			n := dz.Cross(c.point(a + .01).Sub(c.point(a - .01))).Normalize()
-			col := white.Mul(.63 + .18*cos(a))
-			part := float32(flockBreast)
-			if hero {
-				part = breast
-				col = rgb(0x075747)
+			col := color
+			if part == flockBreast {
+				col = white.Mul(.63 + .18*cos(a))
 			}
 			g.Vertices = append(g.Vertices, p[0], p[1], p[2], n[0], n[1], n[2], part, cos(a), col[0], col[1], col[2], c.z)
 			if j > 0 {
@@ -49,45 +65,10 @@ func torso(g *geometry, hero bool) {
 			}
 		}
 	}
-	if hero {
-		// Anchor the scarlet flank rows directly on consecutive breast rings.
-		r := rng(149)
-		for j := 4; j < 8; j++ {
-			for i := -7; i <= 7; i++ {
-				a := float32(tau/2) + (float32(i)+.45*float32(j%2))*.18
-				b := a + r.between(-.046, .046)
-				normal := v3{sin(a), cos(a), 0}
-				shift := r.between(.06, .53)
-				root := sections[j-1].point(a).Mul(shift).Add(sections[j].point(a).Mul(1 - shift))
-				tip := sections[j].point(b).Mul(shift).Add(sections[j+1].point(b).Mul(1 - shift)).Add(normal.Mul(r.between(.002, .007)))
-				vane(g, root, tip, .019, r.choose(0xc82617, 0xd12e1b, 0xb81e15, 0xc2281c), normal, flank)
-			}
-		}
-	}
-	// The front opening sits inside the neck. Close the rump over the tail pivot.
+	// The front sits inside the bill or neck. Close the last ring at the joint.
 	for i := range sides {
 		end := sections[len(sections)-1]
 		g.triangle(v3{0, end.y, end.z + .01}, end.point(float32(i+1)*tau/float32(sides)), end.point(float32(i)*tau/float32(sides)), rgb(0x193034), false)
-	}
-}
-
-// Overlap short plumes down the back of the skull into the collar. They
-// turn with the head and cover the seam even at the limit of the yaw.
-func nape(g *geometry) {
-	r := rng(816)
-	for j := range 5 {
-		for i := -6; i <= 6; i++ {
-			a := (float32(i) + .47*float32(j%2)) * .211
-			t := float32(j)*.28 + .44
-			point := func(b float32) v3 {
-				return v3{.17 * sin(a) * sin(b), .017 + .175*cos(b), .18 * cos(a) * sin(b)}
-			}
-			n := v3{sin(a) * sin(t+.3), cos(t + .3), cos(a) * sin(t+.3)}
-			end := point(t + r.between(.51, .64)).Add(n.Mul(.009))
-			end[2] += .018 * float32(j)
-			color := r.choose(0x07654c, 0x09795a, 0x147957, 0x0c6951, 0x0b604f)
-			vane(g, point(t), end, .022, color, n, covert)
-		}
 	}
 }
 

@@ -57,7 +57,9 @@ go run . -offline -frames 72 -fps 24 -output flight-frames
 
 ## Birds and their shadows
 
-Use the side camera to see the white collar, hooked bill, gold orbital ring, layered red breast and barred underwing. The trogon banks as its wrists fold and twist. The six closest companions share two sets of wing and tail meshes, with long forked tails or rounded fans. The colours and proportions are stylized.
+Press C to watch the trogon turn its head and draw its wingtips back on the upstroke. The head and body use smooth cross sections with short overlapping feathers on the crown and back. The wings have dark primary feathers, fine bars on the inner feathers, and a pale underside. Watch the striped outer tail feathers roll into view as the bird banks. The palette takes inspiration from a [collared trogon photographed by Luciano Moura](https://www.wikiaves.com.br/6894780). The demo generates the geometry and markings and uses the engine’s plumage lighting.
+
+The detailed model uses seven moving parts and shares mirrored wing meshes. The six closest companions share two sets of wing and tail meshes, with long forked tails or rounded fans. The colours and proportions are stylized.
 
 ```sh
 go run . -offline -coast -profile

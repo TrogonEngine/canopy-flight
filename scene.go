@@ -239,7 +239,9 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	bank := -.63*f.bank + .23*sin(t*1.24+.86)
 	pose := at(center).Mul4(yaw(heading)).Mul4(pitch(.06 + slope*.55 + f.climb*.21)).Mul4(roll(bank))
 	energy := .055 + .6*clamp(1.2*sin(t*2.17+.04)+.1+f.climb*.63, 0, 1)
-	v.fly(p, v.hero, pose, t*11.5+.83, energy, -.12-.42*cos(t*.72)-.19*sin(t*1.84)+.26*f.bank, white)
+	// Brief glances leave the head steady between turns.
+	look := -.10 - .19*cos(t*.72) - .42*ramp(.38, .96, sin(t*1.37-.73)) + .26*f.bank
+	v.fly(p, v.hero, pose, t*11.5+.83, energy, look, white)
 	for i := range 115 {
 		a := float32(i)
 		z := float32(math.Mod(d+float64(i)*1.314, 29)) - 27

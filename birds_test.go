@@ -157,23 +157,8 @@ func TestBirdProfiles(t *testing.T) {
 		wing, tips, tail := shape("wing", animal), shape("hand", animal), shape("tail", animal)
 		companionFeathers(wing, tips, tail, variant)
 		body := shape("body", animal)
-		torso(body, variant == 0)
-		for _, g := range []*geometry{wing, tips, tail, body} {
-			if len(g.Indices) == 0 || len(g.Indices)%3 != 0 {
-				t.Fatal("incomplete mesh", g.Label)
-			}
-			for _, i := range g.Indices {
-				if int(i) >= len(g.Vertices)/12 {
-					t.Fatal("bad index", i)
-				}
-			}
-			for i := 0; i < len(g.Vertices); i += 12 {
-				n := v3(g.Vertices[i+3 : i+6])
-				if !(abs(1-n.Len()) < .001) {
-					t.Fatal("invalid normal", n)
-				}
-			}
-		}
+		torso(body, false)
+		checkBirdMeshes(t, wing, tips, tail, body)
 		var outside, middle float32
 		for i := 0; i < len(tail.Vertices); i += 12 {
 			a := tail.Vertices[i:]
@@ -190,5 +175,73 @@ func TestBirdProfiles(t *testing.T) {
 		if middle == 0 || outside == 0 || (outside > middle) != (variant == 1) {
 			t.Fatal("wrong tail silhouette", variant, outside, middle)
 		}
+	}
+}
+
+func checkBirdMeshes(t *testing.T, parts ...*geometry) {
+	t.Helper()
+	for _, g := range parts {
+		if len(g.Indices) == 0 || len(g.Indices)%3 != 0 {
+			t.Fatal("incomplete mesh", g.Label)
+		}
+		for _, i := range g.Indices {
+			if int(i) >= len(g.Vertices)/12 {
+				t.Fatal("bad index", i)
+			}
+		}
+		for i := 0; i < len(g.Vertices); i += 12 {
+			pos := v3(g.Vertices[i : i+3])
+			if !(pos.LenSqr() < 4) {
+				t.Fatalf("%s has an invalid vertex %v", g.Label, pos)
+			}
+			n := v3(g.Vertices[i+3 : i+6])
+			if !(abs(1-n.Len()) < .001) {
+				t.Fatal("invalid normal", n)
+			}
+		}
+	}
+
+}
+
+func TestTrogonMeshes(t *testing.T) {
+	head, body, tail := shape("head", animal), shape("body", animal), shape("tail", animal)
+	wing, tips := shape("wing", animal), shape("hand", animal)
+	torso(body, true)
+	trogonHead(head)
+	trogonTail(tail)
+	trogonWing(wing, tips)
+	checkBirdMeshes(t, head, body, tail, wing, tips)
+	tris := (len(head.Indices) + len(body.Indices) + len(tail.Indices) + 2*(len(wing.Indices)+len(tips.Indices))) / 3
+	t.Logf("%d triangles including mirrored wing and reversed feather faces", tris)
+}
+
+func TestTrogonWingbeat(t *testing.T) {
+	v := view{hero: bird{body: 1, head: 2, tail: 3, arm: 4, hand: 5}}
+	var p gfx.FramePacket
+	var reach [2]float32
+	for i := range 24 {
+		p.Reset()
+		v.fly(&p, v.hero, mgl32.Ident4(), float32(i)*tau/24, .65, 0, white)
+		var left, right v3
+		for _, in := range p.Instances {
+			if in.Mesh != v.hero.hand {
+				continue
+			}
+			tip := in.Transform.Mul4x1(v4{.677, -.012, .141, 1}).Vec3()
+			if tip[0] < 0 {
+				left = tip
+			} else {
+				right = tip
+			}
+		}
+		if !(right[0] > .5) || !(right.Sub(v3{-left[0], left[1], left[2]}).Len() < 1e-5) {
+			t.Fatalf("unbalanced wingtips at step %d: %v and %v", i, left, right)
+		}
+		if i%12 == 0 {
+			reach[i/12] = right[0]
+		}
+	}
+	if reach[0] >= reach[1] {
+		t.Fatal("wing did not fold on recovery", reach)
 	}
 }
