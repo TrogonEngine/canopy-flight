@@ -53,15 +53,6 @@ fn noise(p:vec2<f32>)->f32{
  let n=normalize(v.normal);
  let light=-frame.sun_dir.xyz;
  let sun=max(0.0,dot(dir,light));
- let haze=vec3<f32>(0.17,0.48,0.64)+vec3<f32>(0.68,0.37,0.10)*pow(sun,10.0);
- if v.kind>2.5 && v.kind<3.5 {
-   let u=dir.xz/max(0.02,dir.y+0.045)*3.0;
-   let cloud=noise(u)+0.52*noise(u*2.3)+0.23*noise(u*6.2);
-   var c=mix(haze,vec3<f32>(0.061,0.35,0.71),smoothstep(0.0,0.58,dir.y));
-   c=mix(c,vec3<f32>(1.65,1.45,1.04),smoothstep(0.84,1.31,cloud)*smoothstep(0.04,0.26,dir.y)*0.7);
-   c+=vec3<f32>(2.4,1.15,0.4)*pow(sun,79.0)+vec3<f32>(6.0,4.0,2.0)*smoothstep(0.99918,0.99938,sun);
-   return vec4<f32>(c,1.0);
- }
  if v.kind>5.5 {
    // Vertical rock strata and vegetation use a stable route-space projection.
    let raw=vec2<f32>(v.world.x,v.world.z-v.time);
@@ -87,8 +78,7 @@ fn noise(p:vec2<f32>)->f32{
    let bounced=vec3<f32>(0.58,0.43,0.22)*max(0.0,dot(n,vec3<f32>(0.91,0.36,0.18)));
    let key=vec3<f32>(2.62,1.93,1.16)*max(0.0,dot(n,light));
    let lit=surface*(skyfill+key+bounced)*mix(0.4,1.0,screen_shadows(v.clip.xy).x);
-   let air=mix(vec3<f32>(0.058,0.185,0.255),haze,smoothstep(610.0,1740.0,d));
-   return vec4<f32>(mix(lit,air,max(1.0-exp(-0.00074*d),smoothstep(1230.0,1740.0,d))),1.0);
+   return vec4<f32>(lit,1.0);
  }
  if v.kind>4.5 {return vec4<f32>(v.tint*3.1,1.0);}
  let vis=canopy_visibility(v.world,n,v.clip.xy);
@@ -148,13 +138,5 @@ fn noise(p:vec2<f32>)->f32{
     }
  }
 
- let low=mix(vec3<f32>(0.021,0.102,0.136),haze,clamp(0.21+0.79*dir.y,0.0,1.0));
- let mist=mix(low,haze,smoothstep(145.0,1600.0,d));
- let depth=1.0-exp(-max(0.0,d-52.0)*0.00085);
- c=mix(c,mist,depth);
- let shaft=dir.x-0.68*dir.y;
- let beams=smoothstep(0.23,0.97,0.44+0.28*sin(shaft*37.0)+0.25*sin(shaft*77.0));
- c+=vec3<f32>(0.12,0.076,0.032)*direct*pow(sun,11.0)*smoothstep(4.0,50.0,d);
- c+=vec3<f32>(0.09,0.064,0.026)*beams*direct*pow(sun,4.0)*smoothstep(3.2,22.0,d)*(1.0-smoothstep(58.0,132.0,d));
  return vec4<f32>(c,1.0);
 }

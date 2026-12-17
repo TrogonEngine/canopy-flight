@@ -47,7 +47,7 @@ const (
 	leaf = iota
 	animal
 	canopy
-	sky
+	_ // Reserved material kind.
 	rock
 	pollen
 	mountain

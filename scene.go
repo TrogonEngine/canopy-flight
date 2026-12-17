@@ -27,7 +27,7 @@ type view struct {
 	hero, other      bird
 	distant          [13]gfx.MeshID
 	friends          []companion
-	dome, mote       gfx.MeshID
+	mote             gfx.MeshID
 	sea              *render.Ocean
 	err              error
 	noFog            bool
@@ -65,13 +65,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	for i := range v.distant {
 		v.distant[i] = v.upload(distantBird(float32(i-6) / 6))
 	}
-	g := shape("sky shell", sky)
-	g.ovoid(v3{}, white, mgl32.Ident4(), white, 24)
-	for i := 0; i < len(g.Indices); i += 3 {
-		g.Indices[i], g.Indices[i+1] = g.Indices[i+1], g.Indices[i]
-	}
-	v.dome = v.upload(g)
-	g = shape("pollen", pollen)
+	g := shape("pollen", pollen)
 	g.oval(v3{}, white, 0xffda70, 4)
 	v.mote = v.upload(g)
 	v.trees = v.grow(v.l, !o.individualTrees)
@@ -125,14 +119,11 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		}
 		p.Environment.Wind = wind
 	}
-	if !v.noClouds {
-		p.Environment.Clouds = gfx.CloudLayer{BaseHeight: 1033, Thickness: 113, Density: .0048, Coverage: .296, Scale: 123, Distance: 1850, Steps: 16,
-			Offset: mgl32.Vec2{-breeze[0] * t, -float32(math.Mod(d, 123*1024)) - breeze[1]*t}}
-	}
-	if !v.noFog {
-		p.Environment.Fog = gfx.VolumetricFog{Density: mix(.005, .009, clamp(floor/30, 0, 1)), Color: v3{.083, .213, .235}, BaseHeight: floor + 10, Falloff: .052, Start: 5, Distance: 165, Sun: .044, Anisotropy: .58, NoiseScale: .032, Variation: .86, Steps: 14, Offset: v3{-breeze[0] * t * .14, 0, -float32(math.Mod(d, 32000)) - breeze[1]*t*.14}}
-	}
-	p.Instances = append(p.Instances, v.instance(v.dome, at(eye).Mul4(uniform(4500)), white))
+	weather := render.HumidAtmosphere(1033)
+	weather.Apply(&p.Environment, render.AtmosphereFrame{
+		GroundHeight: floor, Origin: [2]float64{0, -d}, Seconds: float64(t),
+		NoClouds: v.noClouds, NoFog: v.noFog,
+	})
 	if v.stream.hasSea || floor < 110 {
 		if v.sea == nil {
 			var err error

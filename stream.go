@@ -28,7 +28,7 @@ func (b *shelf) bed(x, z float32) float32 {
 // generate identical crowns, even when a saved flight starts mid-window.
 func (a *atlas) distantForest(g *grove, seed uint64, plants nursery) ([]gfx.Instance, error) {
 	out := make([]gfx.Instance, 0, 14000)
-	for row := -4; row*8 < firstBandEnd+8*strip; row++ {
+	for row := -4; row*8 <= standRange+8*strip+4; row++ {
 		key := g.number*4 + int64(row)
 		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
 		for col := -64; col <= 64; col++ {
@@ -158,37 +158,10 @@ type region struct {
 
 const ahead = 7
 
-const (
-	standRange   = 718
-	standBand    = 64
-	firstBandEnd = 724 // Between the jittered rows centred at 720 and 728 m.
-)
-
-// Rows are generated in forward order. Keep the initial visible forest
-// together and index the next 256 metres in bands. This avoids copying
-// thousands of out-of-range instances into the frame at a window change.
-func (v *view) indexStands(stands []gfx.Instance) ([]*render.StaticBatch, error) {
-	if len(stands) == 0 {
-		return nil, nil
-	}
-	batches := make([]*render.StaticBatch, 0, 1+8*strip/standBand)
-	for limit := float32(firstBandEnd); limit <= firstBandEnd+8*strip; limit += standBand {
-		end := 0
-		for end < len(stands) && -stands[end].Transform[14] < limit {
-			end++
-		}
-		batch, err := v.r.NewStaticBatch(stands[:end])
-		if err != nil {
-			return nil, err
-		}
-		batches = append(batches, batch)
-		stands = stands[end:]
-	}
-	return batches, nil
-}
+const standRange = 718
 
 type stream struct {
-	stands      []*render.StaticBatch
+	stands      *render.StaticBatch
 	shelf       *shelf
 	hasSea      bool
 	cancel      context.CancelFunc
@@ -309,7 +282,7 @@ receive:
 					return err
 				}
 			}
-			stands, err := v.indexStands(g.stands)
+			stands, err := v.r.NewStaticBatch(g.stands)
 			if err != nil {
 				return err
 			}
@@ -340,13 +313,10 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		p.Instances = append(p.Instances, ridge)
 		shift := float32(d - float64(s.horizonBase*strip))
 		first := len(p.Instances)
-		for i, batch := range s.stands {
-			if i > 0 && standRange+shift <= float32(firstBandEnd+(i-1)*standBand) {
-				break
-			}
-			if err := v.r.AppendStaticAt(p, batch, v3{0, 0, shift}); err != nil {
-				return err
-			}
+		lo := v3{-500, -math.MaxFloat32, -standRange}
+		hi := v3{500, math.MaxFloat32, math.MaxFloat32}
+		if err := v.r.AppendStaticRange(p, s.stands, v3{0, 0, shift}, lo, hi); err != nil {
+			return err
 		}
 		// Only inspect the visible leaves of the spatial index.
 		write := first
