@@ -2,9 +2,9 @@
 
 Guide a trogon through a mountain rainforest in Brazil. The flight starts in the Serra do Mar, among palms, flowers and hanging vines. Leave the controls alone and the bird climbs above the canopy, follows the ridges and glides back into the trees. The default flock includes 135 other birds.
 
-[Forest flight](media/flight.mp4) · [Wingbeat in profile](media/plumage.mp4) · [Feather detail](media/plumage.png) · [Coast still](media/coast.png) · [Mountain still](media/mountain.png) · [Earlier coastal flight with the previous models](media/coast.mp4)
+[Flight with camera effects](media/motion.mp4) · [Longer flight without camera effects](media/flight.mp4) · [Wingbeat in profile](media/plumage.mp4) · [Feather detail](media/plumage.png) · [Coast still](media/coast.png) · [Mountain still](media/mountain.png) · [Earlier coastal flight with the previous models](media/coast.mp4)
 
-![A turquoise and red trogon gliding between sunlit rainforest trees](media/flight.png)
+![A trogon in focus as nearby foliage streaks past the chase camera](media/motion.png)
 
 ## Fly
 
@@ -16,7 +16,7 @@ To build from this checkout, run the following in the canopy-flight directory.
 go run .
 ```
 
-The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. Use the local renderer and core with shadow-casting cell levels, ocean meshes, foliage lighting, wind, terrain relief and volumetric clouds. A checkout of this repository alone needs those dependencies to build.
+The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work](go.work). Keep this repository alongside the engine repositories. Use the local renderer and core with shadow-casting cell levels, ocean meshes, foliage lighting, wind, terrain relief, volumetric clouds and camera effects. A checkout of this repository alone needs those dependencies to build.
 
 | Control | Action |
 | --- | --- |
@@ -25,11 +25,22 @@ The source uses Go 1.27.1 and the local TrogonEngine modules listed in [go.work]
 | Space or left Shift | Boost from 9 to 18 metres per second |
 | C | Cycle through three camera angles |
 | R | Centre the chase camera and resume automatic altitude |
+| M | Toggle camera motion blur |
+| F | Toggle depth of field |
+| L | Toggle vignette, contrast and vibrance together |
 | P | Pause or resume |
 | K | Save the current flight |
 | Esc | Quit |
 
 The save slot lives under the user configuration directory at `canopy-flight/flight.json`. Use `-autosave` to update it on a normal exit. Use `-resume` to restore the route, forest seed, flock, elapsed animation, position, speed and camera. A resumed flight starts unpaused. The saved settings take precedence over route flags.
+
+The camera focuses on the trogon and protects its wings from motion blur. The forest and coast use the same lens settings. Pass `-no-motion-blur`, `-no-dof` or `-no-grade` individually or together at startup. These settings apply to the running session, including resumed flights.
+
+A single PNG has no previous camera pose. To capture motion blur, render a sequence and use a frame after the first.
+
+```sh
+go run . -offline -frames 72 -fps 24 -output flight-frames
+```
 
 ## Explore
 

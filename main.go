@@ -26,6 +26,7 @@ type options struct {
 	noWind, noClouds                  bool
 	noAO, noShadows                   bool
 	noFog                             bool
+	noMotion, noDOF, noGrade          bool
 	seed                              uint64
 	birds, w, h, frames, fps          int
 	lat, lon, bearing, start, seconds float64
@@ -52,6 +53,9 @@ func main() {
 	flag.BoolVar(&o.noClouds, "no-clouds", false, "disable volumetric mountain clouds")
 	flag.BoolVar(&o.noShadows, "no-shadows", false, "disable sunlight and contact shadows")
 	flag.BoolVar(&o.noAO, "no-ao", false, "disable ambient occlusion")
+	flag.BoolVar(&o.noMotion, "no-motion-blur", false, "disable camera motion blur")
+	flag.BoolVar(&o.noDOF, "no-dof", false, "disable depth of field")
+	flag.BoolVar(&o.noGrade, "no-grade", false, "disable vignette and colour adjustments")
 	flag.BoolVar(&o.noFog, "no-fog", false, "disable volumetric mist")
 	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")
 	flag.BoolVar(&o.offline, "offline", false, "only use bundled and cached elevation")
@@ -196,6 +200,15 @@ func (g *game) Build(app *core.App) error {
 			} else {
 				fmt.Println("Flight saved. Use -resume to continue.")
 			}
+		}
+		if press(platform.KeyM) {
+			g.v.noMotion = !g.v.noMotion
+		}
+		if press(platform.KeyF) {
+			g.v.noDOF = !g.v.noDOF
+		}
+		if press(platform.KeyL) {
+			g.v.noGrade = !g.v.noGrade
 		}
 		if press(platform.KeyP) {
 			g.f.paused = !g.f.paused

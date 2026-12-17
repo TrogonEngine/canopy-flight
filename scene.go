@@ -20,21 +20,22 @@ const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
-	trees                   nursery
-	noAO, noShadows         bool
-	noWind, noClouds        bool
-	wood, plumage, flockMat gfx.MaterialID
-	r                       *render.Renderer
-	l                       valley
-	stream                  stream
-	material                gfx.MaterialID
-	hero, other             bird
-	distant                 [13]gfx.MeshID
-	friends                 []companion
-	mote                    gfx.MeshID
-	sea                     *render.Ocean
-	err                     error
-	noFog                   bool
+	trees                    nursery
+	noAO, noShadows          bool
+	noWind, noClouds         bool
+	wood, plumage, flockMat  gfx.MaterialID
+	r                        *render.Renderer
+	l                        valley
+	stream                   stream
+	material                 gfx.MaterialID
+	hero, other              bird
+	distant                  [13]gfx.MeshID
+	friends                  []companion
+	mote                     gfx.MeshID
+	sea                      *render.Ocean
+	err                      error
+	noFog                    bool
+	noMotion, noDOF, noGrade bool
 }
 
 func (v *view) upload(g *geometry) gfx.MeshID {
@@ -52,7 +53,7 @@ func config() render.Config {
 	return render.Config{AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
 }
 func newView(r *render.Renderer, o options) (*view, error) {
-	v := &view{noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
+	v := &view{noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade, noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, noAO: o.noAO, noFog: o.noFog, r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds)}
 	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK")); err != nil {
 		return nil, err
 	}
@@ -131,7 +132,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	sideView := ramp(.1, 1.04, abs(f.camera))
 	focus := center.Add(v3{.27, .41 + .4*slope + skyline - sideView*(skyline+.21), -.45})
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
-	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
+	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, Lens: v.flightLens(f, h, -view.Mul4x1(center.Vec4(1))[2]), View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
 	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .095}
 	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: sunDirection, Shadows: !v.noShadows, ShadowDistance: 96}
 	breeze := mgl32.Vec2{-5.9, -2.8}
@@ -194,4 +195,24 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		return fmt.Errorf("forest: %w", v.err)
 	}
 	return nil
+}
+
+// The chase camera tracks the trogon. Keep its wings inside the sharp
+// region and scale the lens footprint with the output resolution.
+func (v *view) flightLens(f flight, height uint32, focus float32) gfx.LensEffects {
+	var l gfx.LensEffects
+	if !v.noMotion && !f.paused {
+		l.Origin[2] = -f.distance
+		l.MotionBlur = .58
+		l.MotionStart = focus + 1.35
+		l.MaxMotionPixels = float32(height) * .023
+	}
+	if !v.noDOF {
+		l.FocusDistance = focus
+		l.DefocusPixels = float32(height) * .00175
+	}
+	if !v.noGrade {
+		l.Vignette, l.Contrast, l.Vibrance = .18, .12, .08
+	}
+	return l
 }
