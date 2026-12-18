@@ -139,6 +139,8 @@ func (a *atlas) generate(n int64, l valley, plants nursery, withHorizon bool) (*
 			// A beach exposes the bases of palms even at a distance.
 			if beach && (in.Mesh == plants.palmTrunk || in.Mesh == plants.palmFar) {
 				g.grouped = append(g.grouped, in)
+			} else if plants.branchMat != 0 && in.Material == plants.branchMat {
+				crowns = append(crowns, branchBounds(in))
 			} else if in.Mesh == plants.simple || in.Mesh == plants.palmFar {
 				crowns = append(crowns, in)
 			}
@@ -257,9 +259,17 @@ receive:
 		// as a continuous flight, without serializing camera history.
 		var levels []render.CellLOD
 		if len(g.far) > 0 {
-			near, far := float32(34), float32(49)
+			near, far := float32(39), float32(54)
 			if v.fast {
-				near, far = 20, 36
+				near, far = 24, 39
+			}
+			// From offshore the camera sees the entire understory against
+			// bright sand. Keep it through the side camera's long sightline.
+			if g.samples[0][10] < 110 {
+				near, far = 70, 91
+				if v.fast {
+					near, far = 54, 73
+				}
 			}
 			levels = append(levels, render.CellLOD{Near: near, Far: far, CrossFade: true, Instances: g.far})
 		}
@@ -275,6 +285,7 @@ receive:
 			return err
 		}
 		reg.cell.ShadowLOD = true
+		reg.cell.PivotLOD = true
 		g.ground, g.horizon, g.near, g.far, g.grouped = nil, nil, nil, nil, nil
 		s.active = append(s.active, reg)
 	}

@@ -148,6 +148,22 @@ func TestPlumageLight(t *testing.T) {
 	if darker < 12 {
 		t.Fatalf("missing wing shadow on water, %d darkened pixels", darker)
 	}
+
+	// An overhead bank is behind the camera. Only its shadow should
+	// reach the bird and water. Isolate each receiver in turn.
+	scene := p.Instances
+	p.Instances = scene[count:]
+	sunnyWater := draw()
+	p.Environment.Clouds = gfx.CloudLayer{BaseHeight: 16, Thickness: 8, Density: 1, Coverage: 1, ShadowStrength: 1}
+	if energy(draw()) >= energy(sunnyWater) {
+		t.Fatal("cloud bank did not shade the ocean")
+	}
+	p.Instances = scene[:count]
+	shadedBird := draw()
+	p.Environment.Clouds.ShadowStrength = 0
+	if energy(shadedBird) >= energy(draw()) {
+		t.Fatal("cloud bank did not shade the plumage")
+	}
 }
 
 // A forked tail must be longest at the outer pair, unlike the rounded

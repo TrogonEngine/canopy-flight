@@ -24,6 +24,7 @@ type view struct {
 	trees                    nursery
 	noAO, noShadows          bool
 	noWind, noClouds         bool
+	cloudShadows             bool
 	wood, plumage, flockMat  gfx.MaterialID
 	r                        *render.Renderer
 	l                        valley
@@ -37,7 +38,7 @@ type view struct {
 	mote                     gfx.MeshID
 	sea                      *render.Ocean
 	err                      error
-	noFog                    bool
+	noFog, noHaze            bool
 	noRays, fullAir, fast    bool
 	noMotion, noDOF, noGrade bool
 }
@@ -54,15 +55,27 @@ func (v *view) instance(id gfx.MeshID, t matrix, c v3) gfx.Instance {
 	return gfx.Instance{Mesh: id, Material: v.material, Transform: t, Color: c.Vec4(1)}
 }
 func config() render.Config {
-	return render.Config{SeparateShadowCasters: true, AntiAliasing: render.AAFXAA, ShadowSize: 1024, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
+	return render.Config{SeparateShadowCasters: true, AntiAliasing: render.AAQuality, SampleCoverage: true, SampleAtmosphere: true, ShadowSize: 1536, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
 }
 func (o options) rendererConfig() render.Config {
 	cfg := config()
+	cfg.AntiAliasing = render.AATemporal4x
 	if o.fast {
+		cfg.AntiAliasing = render.AAFXAA
 		cfg.ResolutionScale = .75
 		cfg.ShadowSize = 768
 		cfg.Cascades = 2
 	}
+	if o.supersample {
+		cfg.ResolutionScale = 2
+		cfg.AntiAliasing = render.AAOff
+	}
+	if o.aa != "" {
+		cfg.AntiAliasing = render.AntiAliasing(o.aa)
+	}
+	cfg.SampleCoverage = !o.noCoverage
+	cfg.SampleAtmosphere = !o.noSampleAir
+	cfg.TemporalAtmosphere = !o.noAirFilter && !o.fullAir && !o.fast && !o.supersample
 	return cfg
 }
 
@@ -70,11 +83,11 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	v := &view{
 		overhead: o.overhead, midday: o.midday,
 		noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade,
-		noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows,
-		noAO: o.noAO, noFog: o.noFog, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
+		noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, cloudShadows: o.cloudShadows,
+		noAO: o.noAO, noFog: o.noFog, noHaze: o.noHaze, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
 		r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds),
 	}
-	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK")); err != nil {
+	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK", "LEAF_RELIEF")); err != nil {
 		return nil, err
 	}
 	m, err := r.CreateMaterial(&gfx.MaterialDesc{Shader: program, Label: "canopy", NoCastShadows: true, Params: gfx.MaterialParams{BaseColor: white.Vec4(1)}})
@@ -99,6 +112,11 @@ func newView(r *render.Renderer, o options) (*view, error) {
 	terrain := &atlas{measured: o.measured, route: course(o.lat, o.lon, o.bearing), offline: o.offline, dir: o.cache}
 	v.stream.start(terrain, v.l, v.trees, o.start)
 	if err := v.stream.load(v, o.start, true); err != nil {
+		v.stream.close()
+		return nil, err
+	}
+	// Do not present bare branches while masked leaves compile.
+	if err := r.PrewarmMaterials(); err != nil {
 		v.stream.close()
 		return nil, err
 	}
@@ -169,7 +187,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	}
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, Lens: v.flightLens(f, h, -view.Mul4x1(center.Vec4(1))[2]), View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
-	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .095}
+	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .068}
 	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: sunDirection, Shadows: !v.noShadows, ShadowDistance: 96}
 	if v.coastal {
 		p.Sun.Direction = v3{.22, -.81, -1}
@@ -192,21 +210,31 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	}
 	weather := render.HumidAtmosphere(1033)
 	p.Environment.HalfResolutionAtmosphere = !v.fullAir
-	weather.Fog.Variation = .62
-	weather.Fog.Start = 4.6
-	if !v.noRays && !v.noShadows {
-		weather.Fog.SunShafts = v3{4.9, 2.98, 1.28}
-		weather.Fog.Steps = 24
+	if v.coastal {
+		weather = render.CoastalAtmosphere(0, 1033)
+	} else {
+		weather.Fog.Variation = .62
+		weather.Fog.Start = 4.6
+		weather.Fog.GroundBounce = v3{.075, .17, .095}
+		if !v.noRays && !v.noShadows {
+			weather.Fog.SunShafts = v3{4.9, 2.98, 1.28}
+			weather.Fog.Steps = 24
+		}
 	}
-	weather.Fog.GroundBounce = v3{.075, .17, .095}
+	if v.noRays || v.noShadows {
+		weather.Fog.SunShafts = v3{}
+	}
 	if v.fast {
 		p.Sun.ShadowDistance = 62
 		weather.Fog.Steps = 13
 		weather.Clouds.Steps = 10
 	}
+	if v.cloudShadows && !v.noShadows {
+		weather.Clouds.ShadowStrength = .85
+	}
 	weather.Apply(&p.Environment, render.AtmosphereFrame{
 		GroundHeight: floor, Origin: [2]float64{0, -d}, Seconds: float64(t),
-		NoClouds: v.noClouds, NoFog: v.noFog,
+		NoClouds: v.noClouds, NoFog: v.noFog, NoHaze: v.noHaze,
 	})
 	if v.stream.hasSea || floor < 110 {
 		if v.sea == nil {
@@ -258,18 +286,18 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 // region and scale the lens footprint with the output resolution.
 func (v *view) flightLens(f flight, height uint32, focus float32) gfx.LensEffects {
 	var l gfx.LensEffects
+	l.Origin[2] = -f.distance
 	if v.fast && (!v.noMotion || !v.noDOF) {
 		l.SamplePairs = 2
 	}
 	if !v.noMotion && !f.paused {
-		l.Origin[2] = -f.distance
-		l.MotionBlur = .58
+		l.MotionBlur = .29
 		l.MotionStart = focus + 1.35
-		l.MaxMotionPixels = float32(height) * .023
+		l.MaxMotionPixels = float32(height) * .009
 	}
 	if !v.noDOF {
 		l.FocusDistance = focus
-		l.DefocusPixels = float32(height) * .00175
+		l.DefocusPixels = float32(height) * .00095
 	}
 	if !v.noGrade {
 		l.Vignette, l.Contrast, l.Vibrance = .18, .12, .08

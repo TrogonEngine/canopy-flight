@@ -10,7 +10,7 @@ func standMap(tiered bool) *gfx.TextureData {
 		r = rng(2027)
 	}
 	pix := make(spray, texels*texels*4)
-	pix.stroke(256, 0, -2, 402, 7, 5, .36, true)
+	pix.stroke(256, 0, -2, 402, 7, 5, .36, true, false)
 	type bough struct{ x, y, w, h float32 }
 	var branches []bough
 	for i := range 28 {
@@ -26,7 +26,7 @@ func standMap(tiered bool) *gfx.TextureData {
 			w, h = w*1.16, h*.64
 		}
 		branches = append(branches, bough{256 + x, y, w, h})
-		pix.stroke(256, y*.52, x, y*.48, 3.5, -x*.09, .31, true)
+		pix.stroke(256, y*.52, x, y*.48, 3.5, -x*.09, .31, true, false)
 	}
 	for _, b := range branches {
 		for range 46 {
@@ -37,7 +37,7 @@ func standMap(tiered bool) *gfx.TextureData {
 			for range 35 {
 				a := r.between(0, tau)
 				ex, ey := cos(a)*r.between(0, 22), sin(a)*r.between(0, 14)
-				pix.stroke(x+ex, y+ey, cos(a)*13, sin(a)*9-3, r.between(2.3, 4.7), 1, glow*r.between(.68, 1.38), false)
+				pix.stroke(x+ex, y+ey, cos(a)*13, sin(a)*9-3, r.between(2.3, 4.7), 1, glow*r.between(.68, 1.38), false, false)
 			}
 		}
 	}
@@ -62,7 +62,7 @@ func standMesh() *geometry {
 			n := v3{p[0] * 1.6, .35 + p[1], p[2] * 1.6}.Normalize()
 			g.Vertices = append(g.Vertices, p[0], p[1], p[2], n[0], n[1], n[2], u, v, 1, 1, 1, canopy)
 		}
-		g.Indices = append(g.Indices, j, j+1, j+2, j+1, j+3, j+2, j+2, j+1, j, j+2, j+3, j+1)
+		g.Indices = append(g.Indices, j, j+1, j+2, j+1, j+3, j+2)
 	}
 	return g
 }

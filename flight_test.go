@@ -156,7 +156,7 @@ func TestCoastalFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	o := options{lat: coastLat, lon: coastLon, bearing: coastHeading, seed: 17, birds: 135, offline: true}
+	o := options{lat: coastLat, lon: coastLon, bearing: coastHeading, seed: 17, birds: 135, offline: true, cloudShadows: true}
 	v, err := newView(r, o)
 	if err != nil {
 		t.Fatal(err)
@@ -182,14 +182,21 @@ func TestCoastalFlight(t *testing.T) {
 		if float64((s.active[len(s.active)-1].number+1)*strip)-s.limit() <= 185 {
 			t.Fatal("next strip may appear inside the draw distance")
 		}
-		v.noFog, v.noAO = i%2 == 1, i%3 == 1
+		v.noFog, v.noAO, v.noHaze = i%2 == 1, i%3 == 1, i%4 >= 2
+		v.noClouds, v.noShadows = i%4 == 1, i%4 == 2
 		p.Reset()
 		p.Frame = uint64(i + 1)
 		if err := v.frame(&p, f, 640, 360, gfx.TargetOffscreen); err != nil {
 			t.Fatal(err)
 		}
+		if (p.Environment.Daylight.Haze == 0) != v.noHaze || !v.noFog && p.Environment.Fog.BaseHeight != 1.6 {
+			t.Fatal("coastal mist height or haze toggle")
+		}
 		if v.sea == nil || (p.Environment.Fog.Density == 0) != v.noFog || p.Environment.NoAO != v.noAO {
 			t.Fatal("ocean or independent effect switches missing")
+		}
+		if (p.Environment.Clouds.ShadowStrength > 0) != (!v.noClouds && !v.noShadows) {
+			t.Fatal("cloud shadow switch ignored", i)
 		}
 		if err := r.Render(&p); err != nil {
 			t.Fatal(err)

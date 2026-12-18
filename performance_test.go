@@ -21,7 +21,14 @@ func BenchmarkFlightFrame(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer dev.Close()
-	o := options{lat: startLat, lon: startLon, bearing: 8, seed: 17, birds: 135, offline: true, fast: os.Getenv("CANOPY_FAST") == "1", fullAir: os.Getenv("CANOPY_FULL_AIR") == "1"}
+	o := options{
+		lat: startLat, lon: startLon, bearing: 8, seed: 17, birds: 135, offline: true,
+		aa: os.Getenv("CANOPY_AA"), fast: os.Getenv("CANOPY_FAST") == "1",
+		fullAir:     os.Getenv("CANOPY_FULL_AIR") == "1",
+		noCoverage:  os.Getenv("CANOPY_NO_COVERAGE") == "1",
+		noSampleAir: os.Getenv("CANOPY_NO_SAMPLE_AIR") == "1",
+		noAirFilter: os.Getenv("CANOPY_NO_AIR_FILTER") == "1",
+	}
 	r, err := render.New(dev, o.rendererConfig())
 	if err != nil {
 		b.Fatal(err)

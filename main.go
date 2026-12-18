@@ -21,23 +21,27 @@ import (
 )
 
 type options struct {
-	overhead, midday, profile         bool
-	measured                          bool
-	coast                             bool
-	noWind, noClouds                  bool
-	noAO, noShadows                   bool
-	noFog                             bool
-	noRays, fullAir, fast             bool
-	noMotion, noDOF, noGrade          bool
-	seed                              uint64
-	birds, w, h, frames, fps          int
-	lat, lon, bearing, start, seconds float64
-	offline, resume, autosave         bool
-	individualTrees, noImportedTrees  bool
-	cache                             string
-	saved                             *checkpoint
-	png, dir                          string
-	duration                          time.Duration
+	aa                                   string
+	noAirFilter                          bool
+	supersample, noCoverage, noSampleAir bool
+	overhead, midday, profile            bool
+	measured                             bool
+	coast                                bool
+	noWind, noClouds                     bool
+	cloudShadows                         bool
+	noAO, noShadows                      bool
+	noFog, noHaze                        bool
+	noRays, fullAir, fast                bool
+	noMotion, noDOF, noGrade             bool
+	seed                                 uint64
+	birds, w, h, frames, fps             int
+	lat, lon, bearing, start, seconds    float64
+	offline, resume, autosave            bool
+	individualTrees, noImportedTrees     bool
+	cache                                string
+	saved                                *checkpoint
+	png, dir                             string
+	duration                             time.Duration
 }
 
 func main() {
@@ -53,6 +57,7 @@ func main() {
 	flag.BoolVar(&o.coast, "coast", false, "fly along the Brazilian coast")
 	flag.BoolVar(&o.noWind, "no-wind", false, "disable vegetation wind and cloud drift")
 	flag.BoolVar(&o.noClouds, "no-clouds", false, "disable volumetric mountain clouds")
+	flag.BoolVar(&o.cloudShadows, "cloud-shadows", false, "cast moving cloud shadows on the landscape and mist")
 	flag.BoolVar(&o.noShadows, "no-shadows", false, "disable sunlight and contact shadows")
 	flag.BoolVar(&o.noAO, "no-ao", false, "disable ambient occlusion")
 	flag.BoolVar(&o.noMotion, "no-motion-blur", false, "disable camera motion blur")
@@ -63,7 +68,13 @@ func main() {
 	flag.BoolVar(&o.profile, "profile", false, "start with the side camera")
 	flag.BoolVar(&o.noRays, "no-rays", false, "disable enhanced volumetric sun shafts")
 	flag.BoolVar(&o.fullAir, "full-atmosphere", false, "trace the atmosphere at full output resolution")
+	flag.BoolVar(&o.supersample, "supersample", false, "shade a 2x2 grid per pixel for high quality captures (expensive)")
+	flag.StringVar(&o.aa, "aa", "", "scene anti-aliasing (taa4x, taa, quality, spatial, msaa4x, fxaa, auto, off). Defaults to taa4x, fxaa with -fast, off with -supersample")
+	flag.BoolVar(&o.noAirFilter, "no-air-filter", false, "disable depth-aware spatial and temporal filtering of reduced atmosphere")
+	flag.BoolVar(&o.noSampleAir, "no-sample-air", false, "use one atmosphere depth per pixel at MSAA edges")
+	flag.BoolVar(&o.noCoverage, "no-coverage", false, "use whole-pixel leaf cutouts and detail fades with MSAA")
 	flag.BoolVar(&o.fast, "fast", false, "render the scene at 75% resolution with smaller shadow and atmosphere budgets")
+	flag.BoolVar(&o.noHaze, "no-haze", false, "disable distance haze while keeping local mist")
 	flag.BoolVar(&o.noFog, "no-fog", false, "disable volumetric mist")
 	flag.BoolVar(&o.noImportedTrees, "no-imported-trees", false, "skip the four Poly Haven trees and their textures")
 	flag.BoolVar(&o.individualTrees, "individual-trees", false, "keep separate trees in the most distant forest sections")
@@ -86,6 +97,9 @@ func main() {
 	}
 }
 func run(o options) error {
+	if o.fast && o.supersample {
+		return fmt.Errorf("choose either -fast or -supersample")
+	}
 	if o.coast {
 		o.lat, o.lon, o.bearing = coastLat, coastLon, coastHeading
 	}
@@ -219,6 +233,12 @@ func (g *game) Build(app *core.App) error {
 		}
 		if press(platform.KeyH) {
 			g.v.midday = !g.v.midday
+		}
+		if press(platform.KeyV) {
+			g.v.noFog = !g.v.noFog
+		}
+		if press(platform.KeyJ) {
+			g.v.noHaze = !g.v.noHaze
 		}
 		if press(platform.KeyG) {
 			g.v.noRays = !g.v.noRays

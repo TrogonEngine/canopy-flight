@@ -20,7 +20,7 @@ func TestTreeFiles(t *testing.T) {
 		if _, _, _, err = decodeTree(name, b[:len(b)-1]); err == nil {
 			t.Fatal("accepted a truncated tree", name)
 		}
-		if len(trunk.Indices)+len(crown.Indices) > 1900*3 || len(distant.Indices) != 36 {
+		if len(crown.Indices) != 64*3*8*3 || len(trunk.Indices)+len(crown.Indices) > 3000*3 || len(distant.Indices) != 18 {
 			t.Fatal("tree exceeded detail budget", name)
 		}
 		for _, g := range []*geometry{trunk, crown, distant} {

@@ -24,8 +24,8 @@ type forestTree struct {
 	bark, leaves      gfx.MaterialID
 }
 
-// The offline bake stores indexed wood followed by four vertices per
-// foliage patch. The last three patches represent the entire tree.
+// The offline bake stores indexed wood, 3x3 fitted foliage grids and
+// three flat silhouettes of the entire tree for the distant level.
 func decodeTree(name string, data []byte) (wood, crown, far *geometry, err error) {
 	fail := func() (*geometry, *geometry, *geometry, error) {
 		return nil, nil, nil, fmt.Errorf("invalid baked tree %s", name)
@@ -36,7 +36,7 @@ func decodeTree(name string, data []byte) (wood, crown, far *geometry, err error
 	order := binary.LittleEndian
 	n, i, c := int(order.Uint32(data)), int(order.Uint32(data[4:])), int(order.Uint32(data[8:]))
 	data = data[12:]
-	if n <= 0 || n > 65535 || i <= 0 || i > 9000 || i%3 != 0 || c <= 12 || c > 1024 || c%4 != 0 || len(data) != 32*(n+c)+2*i {
+	if n <= 0 || n > 65535 || i <= 0 || i > 9000 || i%3 != 0 || c != 64*3*9+12 || len(data) != 32*(n+c)+2*i {
 		return fail()
 	}
 	wood, crown, far = shape(name+" bark", leaf), shape(name+" leaves", leaf), shape(name+" distant", leaf)
@@ -73,14 +73,24 @@ func decodeTree(name string, data []byte) (wood, crown, far *geometry, err error
 			count = 12
 		}
 		points(g, count)
-		for k := uint32(0); k < uint32(count); k += 4 {
-			g.Indices = append(g.Indices, k, k+1, k+2, k+1, k+3, k+2, k+2, k+1, k, k+2, k+3, k+1)
+		side := uint32(3)
+		if g == far {
+			side = 2
+		}
+		for start := uint32(0); start < uint32(count); start += side * side {
+			for y := range side - 1 {
+				for x := range side - 1 {
+					k := start + y*side + x
+					b := k + side
+					g.Indices = append(g.Indices, k, k+1, b, k+1, b+1, b)
+				}
+			}
 		}
 	}
 	return wood, crown, far, nil
 }
 
-func treeTexture(path string) (*gfx.TextureData, error) {
+func treeTexture(path string, size int) (*gfx.TextureData, error) {
 	b, err := treeFiles.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -89,7 +99,7 @@ func treeTexture(path string) (*gfx.TextureData, error) {
 	if err != nil {
 		return nil, err
 	}
-	if img.Bounds() != image.Rect(0, 0, 1024, 1024) {
+	if img.Bounds() != image.Rect(0, 0, size, size) {
 		return nil, fmt.Errorf("unexpected tree texture size %s", path)
 	}
 	pix, ok := img.(*image.NRGBA)
@@ -97,7 +107,7 @@ func treeTexture(path string) (*gfx.TextureData, error) {
 		pix = image.NewNRGBA(img.Bounds())
 		draw.Draw(pix, pix.Bounds(), img, image.Point{}, draw.Src)
 	}
-	return treeMips(path, 1024, pix.Pix), nil
+	return treeMips(path, size, pix.Pix), nil
 }
 
 func (v *view) loadTrees() (*[4]forestTree, error) {
@@ -112,7 +122,7 @@ func (v *view) loadTrees() (*[4]forestTree, error) {
 		if err != nil {
 			return nil, err
 		}
-		tex, err := treeTexture(base + ".jpg")
+		tex, err := treeTexture(base+".jpg", 1024)
 		if err != nil {
 			return nil, err
 		}
@@ -125,12 +135,12 @@ func (v *view) loadTrees() (*[4]forestTree, error) {
 		if err != nil {
 			return nil, err
 		}
-		atlas, err := treeTexture(base + ".png")
+		atlas, err := treeTexture(base+".png", 2048)
 		if err != nil {
 			return nil, err
 		}
 		// Below 128 pixels the mips start mixing adjacent atlas tiles.
-		atlas.Mips = atlas.Mips[:4]
+		atlas.Mips = atlas.Mips[:5]
 		leaves := v.maskedLeaves(atlas, gfx.WindBend{Bend: .46, Flutter: .10}, false)
 		trees[i] = forestTree{v.upload(wood), v.upload(crown), v.upload(far), bark, leaves}
 		if v.err != nil {
@@ -179,8 +189,12 @@ func (n nursery) putTree(g *grove, kind int, root v3, side, gap, h, angle, light
 	}
 	h = min(h, (gap+3.3)*2.52)
 	root[1] -= .018 * h
-	m := at(root).Mul4(yaw(a)).Mul4(uniform(h))
-	palette := [4]v3{{.73, 1.62, 2.10}, {.51, 1.45, 2.84}, {1.04, 1.89, 1.46}, {.61, 1.2, 1.06}}
+	// Keep wider crowns out of the flight lane. Radius includes the
+	// fitted outer grids and a small margin for wind.
+	radius := [...]float32{.46, .79, .70, .55}
+	span := min(h, (gap+1.9)/radius[kind])
+	m := at(root).Mul4(yaw(a)).Mul4(scale(span, h, span))
+	palette := [4]v3{{.83, 1.46, 1.55}, {.74, 1.39, 1.78}, {1.01, 1.54, 1.16}, {.78, 1.19, 1.03}}
 	color := palette[kind].Mul(light)
 	obj := gfx.Instance{Transform: m, Mesh: tree.trunk, Material: tree.bark, Color: white.Mul(light).Vec4(1)}
 	g.near = append(g.near, obj)

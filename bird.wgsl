@@ -21,7 +21,7 @@ struct BirdOut {
     let world=world_position(v);
     p.clip=frame.view_proj*world;
     p.world=world.xyz;
-    p.normal=(model_of(v)*vec4<f32>(v.normal,0.0)).xyz;
+    p.normal=surface_normal(model_of(v),v.normal).xyz;
     p.part=v.uv.x;
     p.uv=vec2<f32>(v.uv.y,v.tangent.w);
     p.local=v.pos;
@@ -46,6 +46,14 @@ struct BirdOut {
     let u=v.uv.x;
     let t=v.uv.y;
     let width=fwidth(v.uv);
+    let normal_span=fwidth(raw);
+    let variance=dot(normal_span,normal_span);
+    let x=abs(u);
+    // Evaluate gradients before any material-dependent control flow.
+    let phase=vec3<f32>(84.0*(t-0.061*x+0.017*u)+0.53*sin(17.0*u+33.0*t),
+                        112.0*(t-0.029*x)+0.31*sin(17.0*u),
+                        147.0*(t-0.18*x+0.024*u));
+    let span=fwidth(phase);
     let tangent=dpdx(v.world)*dpdy(u)-dpdy(v.world)*dpdx(u);
     let axis=tangent-n*dot(n,tangent);
     let fibre=axis*inverseSqrt(max(dot(axis,axis),1e-16));
@@ -56,21 +64,19 @@ struct BirdOut {
     var transmission=0.0;
     if v.part==2.0 || v.part==3.0 || v.part==4.0 || v.part==7.0 {
         // Filter markings in feather coordinates before they fall below a pixel.
-        let x=abs(u);
-        let barbs=cos(147.0*(t-0.18*x+0.024*u));
-        let detail=1.0-smoothstep(0.012,0.055,width.y+0.18*width.x);
+        let barbs=cos(phase.z);
+        let detail=1.0-smoothstep(1.35,5.3,span.z);
         let shaft=(1.0-smoothstep(0.015,0.045+width.x,x))*min(1.0,0.048/max(width.x,0.001));
         let edge=smoothstep(0.70,1.0,x);
         if v.part==3.0 {
-            let bands=cos(84.0*(t-0.061*x+0.017*u)+0.53*sin(17.0*u+33.0*t));
-            let mark=smoothstep(0.18,0.88,bands)*(1.0-smoothstep(0.03,0.075,width.y));
-            base=mix(base,vec3<f32>(0.47,0.46,0.42),(0.03+0.18*mark)*smoothstep(0.18,0.62,t));
+            let mark=plumage_bars(phase.x,span.x,0.30);
+            base=mix(base,vec3<f32>(0.43,0.42,0.37),(0.024+0.15*mark)*smoothstep(0.18,0.62,t));
         }
         if v.part==4.0 {
-            let white_tip=smoothstep(0.86,0.873,t-0.034*x);
-            let stripe=smoothstep(0.08,0.6,cos(112.0*(t-0.029*x)+0.31*sin(17.0*u)));
-            let fade=1.0-smoothstep(0.014,0.055,width.y);
-            base=mix(base,vec3<f32>(0.48,0.45,0.39),0.36*mix(0.41,stripe,fade)*smoothstep(0.55,0.79,t));
+            let blur=max(0.0065,0.55*(width.y+0.034*width.x));
+            let white_tip=smoothstep(0.866-blur,0.866+blur,t-0.034*x);
+            let stripe=plumage_bars(phase.y,span.y,0.38);
+            base=mix(base,vec3<f32>(0.48,0.45,0.39),0.36*stripe*smoothstep(0.55,0.79,t));
             base=mix(base,vec3<f32>(0.53,0.51,0.45),white_tip);
         }
         let rim=smoothstep(0.81,0.96,x)*(1.0-smoothstep(0.11,0.52,width.x));
@@ -121,8 +127,7 @@ struct BirdOut {
         base*=1.0+0.058*tuft+fine*strand_filter*(0.12*grain+0.085*barb);
         sheen=0.042;
     } else if v.part==6.0 {
-        let highlight=textureSampleLevel(env_specular,clamp_sampler,reflect(-eye,n),0,0.0).rgb;
-        return vec4<f32>(base*light.x+highlight*0.036*vis.x,1.0);
+        return vec4<f32>(plumage_eye(base,n,eye,light),1.0);
     } else if v.part==5.0 {
         sheen=0.22;
     } else {
@@ -141,13 +146,5 @@ struct BirdOut {
     let green=smoothstep(0.025,0.13,base.g-max(base.r,0.64*base.b));
     let grazing=1.0-clamp(dot(n,eye),0.0,1.0);
     base=mix(base,vec3<f32>(base.r,0.89*base.g,base.b+0.115*base.g),green*grazing);
-    let c=plumage_light(base,n,eye,fibre,light,sheen+0.04*green,transmission);
-    // Fibres scatter skylight at the silhouette, particularly against
-    // backlight. Keep the effect local to the bird and attenuate it in shade.
-    let facing=clamp(dot(-frame.sun_dir.xyz,-eye),0.0,1.0);
-    let sky=0.25+0.75*max(n.y,0.0);
-    let rim=pow(grazing,3.0)*sky*(0.21+0.79*facing);
-    let fuzz_color=mix(vec3<f32>(0.34,0.41,0.52),vec3<f32>(0.39,0.67,0.58),green);
-    let diffuse=base*sky*facing*0.51;
-    return vec4<f32>(c+(fuzz_color*rim*0.29+diffuse)*light.x,1.0);
+    return vec4<f32>(plumage_filtered(base,n,eye,fibre,light,sheen+0.07*green,transmission,variance),1.0);
 }

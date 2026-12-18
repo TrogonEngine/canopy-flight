@@ -107,6 +107,15 @@ func down(g *geometry, rings []contour, head bool) {
 }
 
 func trogonTail(tail *geometry) {
+	// Taper the dark inner layer between the two fans. The outermost
+	// feathers and the last few centimetres of each tip remain separate.
+	contourMesh(tail, []contour{
+		{0, .002, .046, .016, .018},
+		{.24, -.008, .062, .024, .024},
+		{.51, -.028, .081, .019, .021},
+		{.706, -.046, .094, .012, .017},
+		{.817, -.052, .03, .004, .006},
+	}, 18, animal, rgb(0x193332))
 	// Layer the central pair above graduated outer feathers. The fan has
 	// enough camber to show its thickness during the side-on glide.
 	for i := -5; i <= 5; i++ {
@@ -173,7 +182,7 @@ func trogonWing(wing, tips *geometry) {
 		a := v3{-.085, .047 - .059*f, -.128 + .228*f}
 		vane(tips, a, b, .048+.023*f, rgb(0x28282a).Mul(r.between(.75, 1.15)), up, flightVane)
 		d := b.Sub(a)
-		vane(tips, a.Add(up.Mul(.018)), a.Add(d.Mul(.64-.21*f)).Add(up.Mul(.036)), .05, rgb(0x3b3e3d), up, covert)
-		vane(tips, a.Add(up.Mul(.037)), a.Add(d.Mul(.28-.085*f)).Add(up.Mul(.057)), .043, rgb(0x254640), up, covert)
+		vane(tips, a.Add(up.Mul(.018)), a.Add(d.Mul(.64-.21*f+.032*sin(23*f))).Add(up.Mul(.036)), .05, rgb(0x3b3e3d), up, covert)
+		vane(tips, a.Add(up.Mul(.037)), a.Add(d.Mul(.34-.115*f+.045*sin(19*f))).Add(up.Mul(.057)), .043, rgb(0x245046).Mul(.88+.13*cos(27*f)), up, covert)
 	}
 }

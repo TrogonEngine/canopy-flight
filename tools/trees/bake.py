@@ -56,11 +56,12 @@ def bake(name):
     leaf = src[name + "_leaves"][0]
     height = leaf[:, 1].max()
     scale = np.array([0.77, 1, 0.77], np.float32) / height
-    sample = leaf[rng.choice(len(leaf), 20000)]
-    centers = sample[rng.choice(len(sample), 32, replace=False)]
+    sample = leaf[rng.choice(len(leaf), 40000)]
+    clusters = 64
+    centers = sample[rng.choice(len(sample), clusters, replace=False)]
     for _ in range(12):
         labels = cKDTree(centers).query(sample)[1]
-        centers = np.array([sample[labels == j].mean(0) for j in range(32)])
+        centers = np.array([sample[labels == j].mean(0) for j in range(clusters)])
     # Assign each triangle to a local cluster. The last three tiles
     # include the entire tree for the low detail version.
     sets = []
@@ -75,14 +76,14 @@ def bake(name):
             group = cKDTree(centers).query(p[tri[:, 0]])[1]
             order = group.argsort()
             chunks = np.split(
-                tri[order], np.bincount(group, minlength=32).cumsum()[:-1]
+                tri[order], np.bincount(group, minlength=clusters).cumsum()[:-1]
             )
         else:
-            chunks = [None] * 32
+            chunks = [None] * clusters
         sets.append((p, uv, color, isleaf, chunks + [tri]))
-    atlas = np.zeros((1024, 1024, 4), np.uint8)
+    atlas = np.zeros((2048, 2048, 4), np.uint8)
     cards = []
-    for idx in range(33):
+    for idx in range(clusters + 1):
         parts = []
         for p, uv, tex, isleaf, chunks in sets:
             tris = chunks[idx]
@@ -94,10 +95,25 @@ def bake(name):
         x = np.array([math.cos(phi), 0, math.sin(phi)])
         z = np.array([-math.sin(phi), 0, math.cos(phi)])
         y = np.array([0.0, 1.0, 0.0])
+        # Tilt each cluster into its own branch plane. Three full-tree
+        # silhouettes use the bottom band at four times the linear size.
+        distant = idx == clusters
+        if not distant:
+            tilt = rng.uniform(-0.64, 0.64)
+            y, z = (
+                y * np.cos(tilt) + z * np.sin(tilt),
+                z * np.cos(tilt) - y * np.sin(tilt),
+            )
         for axis, (a, b) in enumerate([(x, y), (z, y), (x, z)]):
-            # Keep the silhouettes at the edges of the tree soft.
             tile = 3 * idx + axis
-            ox, oy = (tile % 10) * 102, (tile // 10) * 102
+            size = 512 if distant else 128
+            inset = 8
+            inner = size - 2 * inset
+            ox, oy = (
+                (axis * size, 1536)
+                if distant
+                else ((tile % 16) * size, (tile // 16) * size)
+            )
             basis = np.stack([a, b, np.cross(a, b)], axis=1).astype("f")
             projected = [
                 (p @ basis, uv, tri, tex, leaf) for p, uv, tri, tex, leaf in parts
@@ -105,27 +121,48 @@ def bake(name):
             lo = np.min([p.min(0) for p, *_ in projected], axis=0)
             hi = np.max([p.max(0) for p, *_ in projected], axis=0)
             mid = (lo + hi) * 0.5
-            for u, v in [(0, 0), (1, 0), (0, 1), (1, 1)]:
-                point = lo + (hi - lo) * [u, v, 0.5]
-                pos = point @ basis.T * scale
-                normal = (
-                    (point - mid) @ basis.T / (hi - lo).max()
-                    + np.array([0, 0.49, 0])
-                    + (mid @ basis.T * scale - [0, 0.58, 0]) * 0.94
-                )
-                normal /= np.linalg.norm(normal)
-                cards.append(
-                    [*pos, *normal, (ox + 4 + u * 94) / 1024, (oy + 4 + v * 94) / 1024]
-                )
-            canvas = np.zeros((306, 306, 4), np.uint8)
-            depth = np.full((306, 306), -np.inf, np.float32)
+            # Fit a 3x3 surface to the actual distribution of leaves.
+            # Local weighted depths retain parallax as the camera moves.
+            extent = np.maximum(hi - lo, 1e-6)
+            if not distant:
+                leaves = np.concatenate([p for p, *_, leaf in projected if leaf])
+                coords = (leaves[:: max(1, len(leaves) // 4096)] - lo) / extent
+            grid = [0, 1] if distant else [0, 0.5, 1]
+            for v in grid:
+                for u in grid:
+                    depth_ratio = 0.5
+                    if not distant:
+                        w = np.exp(
+                            -10 * ((coords[:, 0] - u) ** 2 + (coords[:, 1] - v) ** 2)
+                        )
+                        depth_ratio = np.clip(
+                            np.average(coords[:, 2], weights=w), 0.16, 0.84
+                        )
+                    point = lo + extent * [u, v, depth_ratio]
+                    pos = point @ basis.T * scale
+                    normal = (
+                        (point - mid) @ basis.T / extent.max()
+                        + np.array([0, 0.39, 0])
+                        + (mid @ basis.T * scale - [0, 0.64, 0]) * 1.15
+                    )
+                    normal /= np.linalg.norm(normal)
+                    cards.append(
+                        [
+                            *pos,
+                            *normal,
+                            (ox + inset + u * inner) / 2048,
+                            (oy + inset + v * inner) / 2048,
+                        ]
+                    )
+            canvas = np.zeros((size * 3, size * 3, 4), np.uint8)
+            depth = np.full((size * 3, size * 3), -np.inf, np.float32)
             for p, uv, tri, tex, isleaf in projected:
-                p = (p - lo) * (282 / (hi - lo))
-                p[:, :2] += 11.5
+                p = (p - lo) * (inner * 3 / extent)
+                p[:, :2] += inset * 3 - 0.5
                 raster(p, uv, tri, tex, canvas, depth, isleaf)
             # Box resolve in premultiplied space, storing straight alpha.
-            sums = canvas.reshape(102, 3, 102, 3, 4).sum((1, 3), dtype=np.int32)
-            dest = atlas[oy : oy + 102, ox : ox + 102]
+            sums = canvas.reshape(size, 3, size, 3, 4).sum((1, 3), dtype=np.int32)
+            dest = atlas[oy : oy + size, ox : ox + size]
             dest[:, :, :3] = sums[:, :, :3] * 255 // np.maximum(255, sums[:, :, 3:])
             dest[:, :, 3] = sums[:, :, 3] // 9
     Image.fromarray(atlas).save(name + ".png")

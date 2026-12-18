@@ -124,13 +124,3 @@ func (g *geometry) stem(a, b v3, base, tip float32, c v3, n int) {
 		g.quad(a.Add(x.Mul(base)), a.Add(y.Mul(base)), b.Add(y.Mul(tip)), b.Add(x.Mul(tip)), c, false)
 	}
 }
-
-// A folded, pointed blade from a root via a raised vein to a tip.
-func (g *geometry) blade(a, mid, b, width v3, c v3) {
-	left, right := mid.Sub(width), mid.Add(width)
-	ridge := mid.Add(up.Mul(width.Len() * .27))
-	g.triangle(a, left, ridge, c, true)
-	g.triangle(left, b, ridge, c, true)
-	g.triangle(a, ridge, right, c.Mul(.8), true)
-	g.triangle(right, ridge, b, c.Mul(.8), true)
-}

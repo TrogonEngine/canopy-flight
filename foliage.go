@@ -8,13 +8,13 @@ import (
 )
 
 // Paint one reusable branch in local UV space. Each stroke has a tapered
-// outline, a curved midrib and paired lateral veins. The same alpha test
-// runs in both the depth prepass and the colour pass.
+// outline, a curved midrib and paired lateral veins. The depth and colour
+// passes share a cutoff. MSAA colour can resolve partial coverage.
 const texels = 512
 
 type spray []byte
 
-func (s spray) stroke(x, y, dx, dy, width, bend, light float32, twig bool) {
+func (s spray) stroke(x, y, dx, dy, width, bend, light float32, twig, relief bool) {
 	length := float32(math.Hypot(float64(dx), float64(dy)))
 	c, sn := dx/length, dy/length
 	margin := width + abs(bend) + 1
@@ -44,6 +44,20 @@ func (s spray) stroke(x, y, dx, dy, width, bend, light float32, twig bool) {
 				}
 			}
 			k := (j*texels + i) * 4
+			if relief {
+				// Rotate the folded blade's slopes into the texture axes.
+				// A narrow ridge follows the vein, then curls down at the tip.
+				across := .37*q + .19*clamp(q*9, -1, 1) + .015*bend
+				along := .62*t - .21 + .12*(light-.8)
+				if twig {
+					across, along = .32*q, 0
+				}
+				s[k] = byte(clamp(.5+.5*(c*along-sn*across), 0, 1)*255 + .5)
+				s[k+1] = byte(clamp(.5+.5*(sn*along+c*across), 0, 1)*255 + .5)
+				s[k+2] = byte(min(255, f*250))
+				s[k+3] = 255
+				continue
+			}
 			s[k] = byte(min(255, f*246))
 			s[k+1] = byte(min(255, f*250))
 			s[k+2] = byte(min(255, f*mix(252, 194, t)))
@@ -54,36 +68,47 @@ func (s spray) stroke(x, y, dx, dy, width, bend, light float32, twig bool) {
 func foliageMap(palm bool) *gfx.TextureData {
 	r := rng(319)
 	pix := make(spray, texels*texels*4)
-	pix.stroke(256, 0, 0, 479, 7, 0, .58, true)
+	pix.stroke(256, 0, 0, 479, 7, 0, .58, true, true)
 	for _, side := range []float32{-1, 1} {
 		if palm {
 			for i := range 38 {
 				t := float32(i) / 38
 				y := 25 + 426*t + r.between(-3, 3)
 				span := r.between(175, 228) * (.32 + .68*sin(.64+2.5*t))
-				pix.stroke(256, y, side*span, min(500-y, r.between(44, 97)), r.between(3.6, 7.1), r.between(-10, 10), r.between(.59, 1.16), false)
+				pix.stroke(256, y, side*span, min(500-y, r.between(44, 97)), r.between(3.6, 7.1), r.between(-10, 10), r.between(.59, 1.16), false, true)
 			}
 			continue
 		}
 		for i := range 7 {
 			t := float32(i) / 7
-			y := 7 + 358*t + r.between(-5, 9)
-			span := side * (110 + 48*sin(t*4+.3)) * r.between(.87, 1.1)
-			rise := r.between(46, 82)
-			pix.stroke(256, y, span, rise, 3, 0, .48, true)
+			y := 52 + 357*t + r.between(-4, 12)
+			span := side * (92 + 63*sin(t*4+.3)) * r.between(.87, 1.1)
+			rise := r.between(45, 76)
+			pix.stroke(256, y, span, rise, 3, 0, .48, true, true)
 			for j := range 9 {
 				u := (float32(j) + .5) / 9
 				dir := float32(1)
 				if j%2 == 0 {
 					dir = -1
 				}
-				pix.stroke(256+span*u, y+rise*u, side*r.between(19, 63), dir*r.between(27, 61), r.between(9, 16), r.between(-9, 9), r.between(.56, 1.26), false)
+				pix.stroke(256+span*u, y+rise*u, side*r.between(19, 63), dir*r.between(23, 52), r.between(7, 13), r.between(-9, 9), r.between(.56, 1.26), false, true)
 			}
-			pix.stroke(256+span*.95, y+rise*.95, side*r.between(47, 68), r.between(13, 50), 18, 6, 1.12, false)
+			pix.stroke(256+span*.95, y+rise*.95, side*r.between(41, 61), r.between(13, 48), 14, 6, 1.12, false, true)
 		}
 	}
-	pix.stroke(256, 406, 0, 100, 17, 4, 1.1, false)
-	return leafMips(pix)
+	pix.stroke(256, 406, 0, 100, 17, 4, 1.1, false, true)
+	tex := leafMips(pix)
+	tex.Format = gfx.FormatRGBA8Unorm
+	// Neutral slopes beyond cutout edges avoid a false diagonal
+	// highlight when bilinear filtering crosses the silhouette.
+	for _, level := range tex.Mips {
+		for j := 0; j < len(level); j += 4 {
+			if level[j+3] == 0 {
+				level[j], level[j+1] = 128, 128
+			}
+		}
+	}
+	return tex
 }
 
 // Average colours only over covered pixels to prevent black fringes.
@@ -120,21 +145,18 @@ func treeMips(label string, width int, pix spray) *gfx.TextureData {
 	return t
 }
 
-func (v *view) foliageMaterial(palm, grounded bool) gfx.MaterialID {
-	bend := gfx.WindBend{Sway: .5, Flutter: .53}
-	if grounded {
-		bend = gfx.WindBend{Flutter: .28}
-	}
-	return v.maskedLeaves(foliageMap(palm), bend, false)
-}
+const leafCutoff = .39
 
 func (v *view) maskedLeaves(tex *gfx.TextureData, bend gfx.WindBend, distant bool) gfx.MaterialID {
+	return v.leafMaterial(v.uploadMask(tex, distant), bend, distant, nil)
+}
+
+func (v *view) uploadMask(tex *gfx.TextureData, distant bool) gfx.TextureID {
 	if v.err != nil {
 		return 0
 	}
-	const cutoff = .39
 
-	if err := render.PreserveAlphaCoverage(tex, cutoff); err != nil {
+	if err := render.PreserveAlphaCoverage(tex, leafCutoff); err != nil {
 		v.err = err
 		return 0
 	}
@@ -148,8 +170,15 @@ func (v *view) maskedLeaves(tex *gfx.TextureData, bend gfx.WindBend, distant boo
 		v.err = err
 		return 0
 	}
-	m, err := v.r.CreateMaterial(&gfx.MaterialDesc{Wind: bend, Label: tex.Label, NoCastShadows: distant, Shader: program, Alpha: gfx.AlphaMask,
-		Textures: gfx.MaterialTextures{BaseColor: id}, Params: gfx.MaterialParams{BaseColor: white.Vec4(1), AlphaCutoff: cutoff}})
+	return id
+}
+
+func (v *view) leafMaterial(id gfx.TextureID, bend gfx.WindBend, distant bool, features []string) gfx.MaterialID {
+	if v.err != nil {
+		return 0
+	}
+	m, err := v.r.CreateMaterial(&gfx.MaterialDesc{Features: features, Wind: bend, Label: "foliage", NoCastShadows: distant, Shader: program, DoubleSided: true, Alpha: gfx.AlphaMask,
+		Textures: gfx.MaterialTextures{BaseColor: id}, Params: gfx.MaterialParams{BaseColor: white.Vec4(1), AlphaCutoff: leafCutoff}})
 	v.err = err
 	return m
 }
@@ -162,17 +191,21 @@ func (g *geometry) frond(base v3, a, length, rise, arch, width, twist float32, t
 		t := float32(j) / float32(segments)
 		center := base.Add(polar(a, length*t, rise*t+4*t*(1-t)*arch))
 		side := polar(a+tau/4, width, twist*t)
-		for k := range 2 {
-			sign := float32(2*k - 1)
-			p := center.Add(side.Mul(sign))
-			n := polar(a, .24+t*.52, .84+rise*.64+arch*(.6-t)).Add(side.Mul(sign * .55)).Normalize()
-			c := tint.Mul(.37 + t*.91)
-			g.Vertices = append(g.Vertices, p[0], p[1], p[2], n[0], n[1], n[2], float32(k), t, c[0], c[1], c[2], 1)
+		// Fold each side away from the central twig. The outer leaves
+		// hang lower and turn as the branch sweeps towards the light.
+		for k := -1; k <= 1; k++ {
+			sign := float32(k)
+			p := center.Add(side.Mul(sign)).Sub(up.Mul(width * (.22 + .27*t) * sign * sign))
+			n := polar(a, .24+t*.52, .84+rise*.64+arch*(.6-t)).Add(polar(a+tau/4, sign*(.38+.24*t), 0)).Normalize()
+			tan := side.Sub(n.Mul(n.Dot(side))).Normalize()
+			shade := tint[1] * (.39 + t*.88)
+			g.Vertices = append(g.Vertices, p[0], p[1], p[2], n[0], n[1], n[2], .5+.5*sign, t, tan[0], tan[1], tan[2], shade)
 		}
-		if j == 0 {
-			continue
+		if j > 0 {
+			for k := range 2 {
+				i := start + uint32(3*(j-1)+k)
+				g.Indices = append(g.Indices, i, i+1, i+3, i+1, i+4, i+3)
+			}
 		}
-		i := start + uint32(2*(j-1))
-		g.Indices = append(g.Indices, i, i+1, i+2, i+1, i+3, i+2, i+2, i+1, i, i+2, i+3, i+1)
 	}
 }

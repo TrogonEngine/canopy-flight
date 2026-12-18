@@ -51,27 +51,21 @@ func (g *geometry) limb(sides int, color v3, path ...ring) {
 	}
 }
 
-func trunk(r random, palm, detail bool) *geometry {
+func trunk(r random, palm bool) *geometry {
 	g := shape("rainforest timber", leaf)
 	b := r.between(-.066, .066)
 	wood := rgb(0x674e39)
-	if !detail {
+	if !palm {
 		g.limb(5, wood, ring{v3{0, -.10, 0}, .048}, ring{v3{b, .53, 0}, .022}, ring{v3{0, .96, 0}, .008})
 		return g
 	}
-	if palm {
-		g.limb(11, rgb(0x756348), ring{v3{0, -.08, 0}, .035}, ring{v3{b * .54, .22, 0}, .019}, ring{v3{b, .49, 0}, .016}, ring{v3{b * .7, .79, 0}, .014}, ring{v3{0, .97, 0}, .021})
-		return g
-	}
-	fork := v3{b, .55, 0}
-	g.limb(14, wood, ring{v3{0, -.13, 0}, .074}, ring{v3{0, .05, 0}, .046}, ring{v3{b * .38, .24, .013}, .029}, ring{fork, .021}, ring{v3{b * .45, .78, -.015}, .014}, ring{v3{0, .97, 0}, .006})
-	for i := range 5 {
-		a := float32(i) * 2.39996
-		g.limb(6, rgb(0x5b5436), ring{v3{b * .35, .21, .012}, .018}, ring{polar(a, .058, .04), .023}, ring{polar(a, .16, -.04), .009})
-		joint := fork.Add(polar(a, .079, r.between(.08, .22)))
-		knee := polar(a+.17, .129, .84)
-		g.limb(6, wood, ring{fork, .015}, ring{joint, .012}, ring{knee, .006}, ring{polar(a+.12, .153, .955), .002})
-		g.limb(4, wood, ring{joint, .006}, ring{polar(a-.49, .132, .81), .004}, ring{polar(a-.61, .18, .9), .001})
+	// A flared foot, gently bowed stem and swollen crownshaft.
+	g.limb(11, rgb(0x95775c), ring{v3{0, -.08, 0}, .034},
+		ring{v3{0, .02, 0}, .024}, ring{v3{b * .55, .21, .012}, .015},
+		ring{v3{b, .51, .024}, .012}, ring{v3{b * .63, .76, .018}, .011},
+		ring{v3{b * .19, .90, .005}, .014}, ring{v3{0, .966, 0}, .022})
+	for i := 0; i < len(g.Vertices); i += 12 {
+		g.Vertices[i+6] -= 2 // palm bark, continuous around the seam
 	}
 	return g
 }
