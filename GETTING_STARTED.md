@@ -10,7 +10,9 @@ To build from this checkout, run the following in the canopy-flight directory.
 go run .
 ```
 
-Use Go 1.27.1. The first build downloads the engine versions pinned in [go.mod](go.mod). No sibling checkouts are required.
+Use Go 1.27.1. A standalone clone downloads the engine versions pinned in [go.mod](go.mod). No sibling checkouts are required.
+
+When developing the engine, include Canopy Flight in the parent Go workspace alongside the matching engine modules. Run `go run ./canopy-flight -offline` from the workspace root. To compare a local change with the pinned build, run `GOWORK=off go run . -offline` from this directory.
 
 | Control | Action |
 | --- | --- |
