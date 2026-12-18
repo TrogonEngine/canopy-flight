@@ -21,6 +21,7 @@ const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
+	cameraCut                bool
 	flockCamera              bool
 	swarm                    murmuration
 	overhead, midday         bool
@@ -334,7 +335,8 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 // The chase camera tracks the trogon. Keep its wings inside the sharp
 // region and scale the lens footprint with the output resolution.
 func (v *view) flightLens(f flight, height uint32, focus float32) gfx.Lens {
-	var l gfx.Lens
+	l := gfx.Lens{Cut: v.cameraCut}
+	v.cameraCut = false
 	l.Origin[2] = -f.distance
 	if v.fast && (!v.noMotion || !v.noDOF) {
 		l.SamplePairs = 2

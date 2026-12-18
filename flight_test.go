@@ -375,3 +375,42 @@ func TestProfileShoreline(t *testing.T) {
 		}
 	}
 }
+
+func TestIncrementalForest(t *testing.T) {
+	dev := null.New(null.Config{})
+	defer dev.Close()
+	r, err := render.New(dev, config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	o := options{lat: startLat, lon: startLon, bearing: 8, seed: 17, offline: true}
+	v, err := newView(r, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.stream.close()
+	s := &v.stream
+	if err := s.load(v, strip, true); err != nil {
+		t.Fatal(err)
+	}
+	next := &s.active[len(s.active)-1]
+	n := len(next.stands)
+	if n <= 512 || next.number != 8 {
+		t.Fatal("expected the next wooded horizon")
+	}
+	for len(next.stands) > 0 {
+		if err := next.prepareStands(r, min(512, len(next.stands))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.horizonBase != 0 || len(s.stands) != 1 {
+		t.Fatal("prefetch replaced the visible horizon")
+	}
+	if err := s.load(v, 8*strip, true); err != nil {
+		t.Fatal(err)
+	}
+	if s.horizonBase != 8 || len(s.stands) != (n+511)/512 {
+		t.Fatal("lost forest chunks during the horizon swap")
+	}
+}

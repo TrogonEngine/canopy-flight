@@ -162,6 +162,7 @@ type region struct {
 	*grove
 	groundID, horizonID gfx.MeshID
 	cell                *render.StaticCell
+	batches             []*render.StaticBatch
 }
 
 // The side cameras can look back across the corridor. Both ends of
@@ -172,7 +173,7 @@ const standRange = 718
 const standRear = 480
 
 type stream struct {
-	stands      *render.StaticBatch
+	stands      []*render.StaticBatch
 	shelf       *shelf
 	hasSea      bool
 	cancel      context.CancelFunc
@@ -316,22 +317,48 @@ receive:
 	}
 	for i := range s.active {
 		g := &s.active[i]
-		if g.horizonID != 0 && g.number <= window.Current {
-			if s.horizon != 0 {
-				if err := v.r.DestroyMesh(s.horizon); err != nil {
+		if g.horizonID == 0 {
+			continue
+		}
+		// A horizon can contain over 23,000 trees. Build one spatial
+		// index per frame while the next horizon is still out of sight.
+		// Keep the previous forest active until the whole set is ready.
+		if g.number > window.Current {
+			if runtime.GOOS == "js" && !wait && len(g.stands) > 0 {
+				if err := g.prepareStands(v.r, min(512, len(g.stands))); err != nil {
 					return err
 				}
 			}
-			stands, err := v.r.NewStaticBatch(g.stands)
-			if err != nil {
+			continue
+		}
+		if len(g.stands) > 0 || len(g.batches) == 0 {
+			if err := g.prepareStands(v.r, len(g.stands)); err != nil {
 				return err
 			}
-			s.shelf, s.stands = g.shelf, stands
-			g.stands = nil
-			s.hasSea = g.seascape
-			s.horizon, s.horizonBase = g.horizonID, g.number
-			g.horizonID = 0
 		}
+		if s.horizon != 0 {
+			if err := v.r.DestroyMesh(s.horizon); err != nil {
+				return err
+			}
+		}
+		s.shelf, s.stands = g.shelf, g.batches
+		g.batches = nil
+		s.hasSea = g.seascape
+		s.horizon, s.horizonBase = g.horizonID, g.number
+		g.horizonID = 0
+	}
+	return nil
+}
+
+func (g *region) prepareStands(r *render.Renderer, n int) error {
+	batch, err := r.NewStaticBatch(g.stands[:n])
+	if err != nil {
+		return err
+	}
+	g.batches = append(g.batches, batch)
+	g.stands = g.stands[n:]
+	if len(g.stands) == 0 {
+		g.stands = nil
 	}
 	return nil
 }
@@ -355,8 +382,10 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		first := len(p.Instances)
 		lo := v3{-500, -math.MaxFloat32, -standRange}
 		hi := v3{500, math.MaxFloat32, standRear}
-		if err := v.r.AppendStaticRange(p, s.stands, v3{0, 0, shift}, lo, hi); err != nil {
-			return err
+		for _, batch := range s.stands {
+			if err := v.r.AppendStaticRange(p, batch, v3{0, 0, shift}, lo, hi); err != nil {
+				return err
+			}
 		}
 		// Only inspect the visible leaves of the spatial index.
 		write := first
