@@ -144,7 +144,7 @@ func run(o options) error {
 	if o.png != "" || o.dir != "" || o.video != "" {
 		return capture(o)
 	}
-	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60})
+	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60, PreferCanvasFormat: true})
 	rp := render.NewPlugin(o.rendererConfig())
 	g := &game{o: o, f: initial(o)}
 	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
@@ -239,6 +239,13 @@ func (g *game) Init(app *core.App) error {
 		}
 	}
 	g.v, g.err = newView(r, g.o)
+	if g.err == nil {
+		g.err = g.prepareBrowser(r)
+		if g.err != nil {
+			g.v.stream.close()
+			g.v = nil
+		}
+	}
 	return g.err
 }
 func (g *game) Shutdown(*core.App) error {
