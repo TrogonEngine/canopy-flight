@@ -45,7 +45,7 @@ go run . -offline -frames 72 -fps 24 -output flight-frames
 
 ## GPU flock stress test
 
-[Watch 100,000 birds in motion](media/murmuration.mp4) · [See the million-bird frame](media/million-birds.png)
+[Watch 64,000 birds turn over the valley at sunset](media/murmuration.mp4) · [See the million-bird frame](media/million-birds.png)
 
 Run from this directory to fly above the canopy with a million additional birds.
 
@@ -55,7 +55,18 @@ go run . -offline -birds 0 -murmuration 1000000
 
 Start at 100,000 for a more open formation. The `-murmuration` flag accepts 0 through 1,000,000 and defaults to zero. The regular `-birds` companions and the lead trogon are separate. The flock size is saved with the flight. Use `-seed` to change the formation and `-time` to begin farther along the route.
 
-Three travelling waves steer groups of up to 128 birds. The GPU animates their wings and local movement using four blend shapes per group. The test stresses geometry, shading and shadows. The motion is procedural and does not simulate a million independent AI agents.
+Groups of up to 128 birds follow a shared path with a delay. A turn at the front travels through the flock as the back catches up. The formation folds over itself, opens into two streams and closes again. Each distant bird uses four triangles. Three GPU blend shapes animate the wing tips and the slower drift within each group. This is a procedural rendering test without individual AI or collision avoidance.
+
+### Watch or record the flock
+
+Use `-flock-camera` for a wide sunset view without the chase bird or its companions. Press **H** to switch to daylight or **B** to return to the overhead chase view. Leave out `-video` to watch live.
+
+```sh
+go run . -offline -flock-camera -murmuration 64000 \
+  -width 1920 -height 1080 -fps 60 -frames 1200 -video sunset.mp4
+```
+
+The desktop exporter streams frames directly to FFmpeg. Install FFmpeg with libx264 on your path and choose an unused filename with an existing parent directory. MP4 capture requires even dimensions. Each output frame is rendered at a fixed timestep. The 20-second clip is silent.
 
 ### Measure frame time
 
@@ -240,6 +251,6 @@ go run . -offline -width 960 -height 540 -fps 24 -frames 300 -output frames
 ffmpeg -framerate 24 -i frames/%05d.png -c:v libx264 -crf 20 -pix_fmt yuv420p flight.mp4
 ```
 
-Capture requires a graphics backend and refuses to overwrite PNGs. Use a fresh frame directory. Set `GOD3_GFX_BACKEND=vulkan` to select Vulkan explicitly. Tests cover geographic coordinates, ridge and crown stability, tree roots on both halves of the mountain grid, cache limits, saves, the coastal route and streaming over 50 sections using a validating software device.
+Capture requires a graphics backend and refuses to overwrite existing PNG or MP4 files. Use a fresh frame directory. Set `GOD3_GFX_BACKEND=vulkan` to select Vulkan explicitly. Tests cover geographic coordinates, ridge and crown stability, tree roots on both halves of the mountain grid, cache limits, saves, the coastal route and streaming over 50 sections using a validating software device.
 
 See [terrain sources and credits](TERRAIN.md).

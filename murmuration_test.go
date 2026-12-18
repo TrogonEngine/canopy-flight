@@ -24,7 +24,7 @@ func TestMurmurationChunks(t *testing.T) {
 		}
 		var p gfx.FramePacket
 		v.swarm.appendTo(&p, 0, v3{})
-		if len(p.Instances) != (n+birdsPerChunk-1)/birdsPerChunk || len(p.Morphs) > len(p.Instances)*4 {
+		if len(p.Instances) != (n+birdsPerChunk-1)/birdsPerChunk || len(p.Morphs) > len(p.Instances)*3 {
 			t.Fatalf("%d birds in %d chunks with %d morphs", n, len(p.Instances), len(p.Morphs))
 		}
 		if n == 0 {
@@ -57,7 +57,7 @@ func TestMurmurationChunks(t *testing.T) {
 func TestMurmurationGeometry(t *testing.T) {
 	for _, n := range []int{1, 64, birdsPerChunk} {
 		g := swarmMesh(rng(17), n)
-		if len(g.Vertices) != 11*12*n || len(g.Indices) != 30*n || len(g.Morphs) != 4 {
+		if len(g.Vertices) != 6*12*n || len(g.Indices) != 12*n || len(g.Morphs) != 3 {
 			t.Fatal("wrong number of birds", n)
 		}
 		for _, i := range g.Indices {
@@ -66,9 +66,9 @@ func TestMurmurationGeometry(t *testing.T) {
 			}
 		}
 		for j, m := range g.Morphs {
-			want := 11 * n
+			want := 6 * n
 			if j < 2 {
-				want = 6 * n
+				want = 2 * n
 			}
 			if len(m.Vertices) != want || len(m.Position) != want {
 				t.Fatal("missing movement", n, j)
@@ -90,5 +90,40 @@ func TestMurmurationOptions(t *testing.T) {
 	f.advance(1, 0, 0, false, 1000)
 	if f.alt != 46 || !f.swarming {
 		t.Fatal("sky camera dropped into canopy")
+	}
+}
+
+func TestFlockTurnsAndRejoins(t *testing.T) {
+	// The same turn reaches a follower 1.8 seconds later.
+	a, b := flowAt(4, 0), flowAt(5.8, .5)
+	if abs(a.heading-b.heading) > 1e-5 || abs(a.bank-b.bank) > 1e-5 || abs(a.pitch-b.pitch) > 1e-5 {
+		t.Fatal("turn no longer travels down the flock")
+	}
+	if abs(turnAngle(3.12, -3.12, .5)) < 3.14 || abs(turnAngle(-3.12, 3.12, .5)) < 3.14 {
+		t.Fatal("turned the long way across the angle boundary")
+	}
+	for _, tc := range []struct {
+		at    float32
+		split bool
+	}{{0, false}, {4, true}, {8, false}} {
+		f := flowAt(tc.at, 0)
+		distance := f.position(&swarmChunk{fork: 1}).Sub(f.position(&swarmChunk{fork: -1})).Len()
+		if tc.split && distance < 20 || !tc.split && distance != 0 {
+			t.Errorf("t=%g, separation=%g", tc.at, distance)
+		}
+	}
+}
+
+func TestFlockCameraAndVideoOptions(t *testing.T) {
+	for _, o := range []options{
+		{flockCamera: true},
+		{video: "a.mp4", png: "a.png"},
+		{video: "a.mp4", dir: "frames"},
+		{video: "a.mp4", w: 641, h: 360},
+		{video: "a.mp4", w: 640, h: 361},
+	} {
+		if err := run(o); err == nil {
+			t.Errorf("accepted invalid options %+v", o)
+		}
 	}
 }
