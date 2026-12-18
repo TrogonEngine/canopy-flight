@@ -59,6 +59,10 @@ func config() render.Config {
 }
 func (o options) rendererConfig() render.Config {
 	cfg := config()
+	cfg.Upscaler = render.Upscaler(o.upscale)
+	if o.lowLatency {
+		cfg.FramesInFlight = 1
+	}
 	cfg.AntiAliasing = render.AATemporal4x
 	if o.fast {
 		cfg.AntiAliasing = render.AAFXAA
@@ -269,7 +273,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	energy := .055 + .6*clamp(1.2*sin(t*2.17+.04)+.1+f.climb*.63, 0, 1)
 	// Brief glances leave the head steady between turns.
 	look := -.10 - .19*cos(t*.72) - .42*ramp(.38, .96, sin(t*1.37-.73)) + .26*f.bank
-	v.fly(p, v.hero, pose, t*11.5+.83, energy, look, white)
+	v.fly(p, 0, v.hero, pose, t*11.5+.83, energy, look, white)
 	for i := range 115 {
 		a := float32(i)
 		z := float32(math.Mod(d+float64(i)*1.314, 29)) - 27
@@ -284,8 +288,8 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 
 // The chase camera tracks the trogon. Keep its wings inside the sharp
 // region and scale the lens footprint with the output resolution.
-func (v *view) flightLens(f flight, height uint32, focus float32) gfx.LensEffects {
-	var l gfx.LensEffects
+func (v *view) flightLens(f flight, height uint32, focus float32) gfx.Lens {
+	var l gfx.Lens
 	l.Origin[2] = -f.distance
 	if v.fast && (!v.noMotion || !v.noDOF) {
 		l.SamplePairs = 2

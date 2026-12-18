@@ -21,7 +21,8 @@ import (
 )
 
 type options struct {
-	aa                                   string
+	interpolate, lowLatency              bool
+	aa, upscale                          string
 	noAirFilter                          bool
 	supersample, noCoverage, noSampleAir bool
 	overhead, midday, profile            bool
@@ -69,6 +70,9 @@ func main() {
 	flag.BoolVar(&o.noRays, "no-rays", false, "disable enhanced volumetric sun shafts")
 	flag.BoolVar(&o.fullAir, "full-atmosphere", false, "trace the atmosphere at full output resolution")
 	flag.BoolVar(&o.supersample, "supersample", false, "shade a 2x2 grid per pixel for high quality captures (expensive)")
+	flag.BoolVar(&o.lowLatency, "low-latency", false, "limit the renderer to one outstanding GPU frame")
+	flag.BoolVar(&o.interpolate, "interpolate", false, "insert GPU midpoint images in temporal AA sequences (2N-1 PNGs)")
+	flag.StringVar(&o.upscale, "upscale", "", "scene reconstruction (bilinear or fsr1 at 75% resolution)")
 	flag.StringVar(&o.aa, "aa", "", "scene anti-aliasing (taa4x, taa, quality, spatial, msaa4x, fxaa, auto, off). Defaults to taa4x, fxaa with -fast, off with -supersample")
 	flag.BoolVar(&o.noAirFilter, "no-air-filter", false, "disable depth-aware spatial and temporal filtering of reduced atmosphere")
 	flag.BoolVar(&o.noSampleAir, "no-sample-air", false, "use one atmosphere depth per pixel at MSAA edges")
@@ -99,6 +103,12 @@ func main() {
 func run(o options) error {
 	if o.fast && o.supersample {
 		return fmt.Errorf("choose either -fast or -supersample")
+	}
+	if o.interpolate {
+		mode := o.rendererConfig().AntiAliasing
+		if o.dir == "" || (mode != render.AATemporal && mode != render.AATemporal4x) {
+			return fmt.Errorf("-interpolate requires -output and -aa taa or taa4x")
+		}
 	}
 	if o.coast {
 		o.lat, o.lon, o.bearing = coastLat, coastLon, coastHeading
@@ -336,6 +346,10 @@ func capture(o options) error {
 		}
 		count = o.frames
 	}
+	var mid *image.NRGBA
+	if o.interpolate {
+		mid = image.NewNRGBA(img.Bounds())
+	}
 	for i := range count {
 		p.Reset()
 		p.Frame = uint64(i + 1)
@@ -364,19 +378,31 @@ func capture(o options) error {
 		}
 		path := o.png
 		if o.dir != "" {
-			path = filepath.Join(o.dir, fmt.Sprintf("%05d.png", i))
+			index := i
+			if o.interpolate {
+				index = 2 * i
+				if i > 0 {
+					id, ok, err := r.InterpolateView(0)
+					if err != nil {
+						return err
+					}
+					if ok {
+						if err := gfx.ReadPixelsRegion(dev, id, gfx.FormatRGBA8Unorm, uint32(o.w), uint32(o.h), mid.Pix); err != nil {
+							return err
+						}
+					} else {
+						// Hold a real frame across cuts or a pipeline warm-up.
+						copy(mid.Pix, img.Pix)
+					}
+					if err := savePNG(filepath.Join(o.dir, fmt.Sprintf("%05d.png", index-1)), mid); err != nil {
+						return err
+					}
+				}
+			}
+			path = filepath.Join(o.dir, fmt.Sprintf("%05d.png", index))
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-		if err != nil {
+		if err := savePNG(path, img); err != nil {
 			return err
-		}
-		err = png.Encode(file, img)
-		ce := file.Close()
-		if err != nil {
-			return err
-		}
-		if ce != nil {
-			return ce
 		}
 		if i == 0 || i == count-1 {
 			lat, lon := course(o.lat, o.lon, o.bearing).location(f.distance, float64(v.l.path(f.distance)+f.side))
@@ -390,4 +416,17 @@ func capture(o options) error {
 		return saveFlight(o, f)
 	}
 	return nil
+}
+
+func savePNG(path string, img image.Image) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	err = png.Encode(file, img)
+	ce := file.Close()
+	if err != nil {
+		return err
+	}
+	return ce
 }

@@ -135,7 +135,7 @@ func (v *view) birdMaterial(lead float32) gfx.MaterialID {
 	return v.plumage
 }
 
-func (v *view) fly(p *gfx.FramePacket, b bird, root matrix, phase, energy, look float32, tint v3) {
+func (v *view) fly(p *gfx.FramePacket, birdID uint64, b bird, root matrix, phase, energy, look float32, tint v3) {
 	lift := .10 + sin(phase)*energy
 	bend := -.12 + .58*energy*sin(phase-1.23)
 	// The body rises as the wings press down. Fold the hands on
@@ -146,8 +146,12 @@ func (v *view) fly(p *gfx.FramePacket, b bird, root matrix, phase, energy, look 
 	twist := .33 * energy * cos(phase-.35)
 	bend -= .44 * recovery
 	material := v.birdMaterial(-root[14])
+	// Seven articulated parts per bird. The eighth slot is reserved for
+	// the distant mesh, so LOD changes never reuse a wing transform.
+	part := birdID * 8
 	add := func(id gfx.MeshID, m matrix) {
-		p.Instances = append(p.Instances, gfx.Instance{Mesh: id, Material: material, Transform: m, Color: tint.Vec4(1)})
+		part++
+		p.Instances = append(p.Instances, gfx.Instance{MotionID: part, Mesh: id, Material: material, Transform: m, Color: tint.Vec4(1)})
 	}
 	add(b.body, root)
 	neck := v3{0, .133, -.275}
@@ -243,13 +247,13 @@ func (v *view) flock(p *gfx.FramePacket, f flight, h float32) {
 		if lead > 32 {
 			pose := int(6.5 + 6*sin(phase)*energy/.69)
 			mat := v.birdMaterial(lead)
-			p.Instances = append(p.Instances, gfx.Instance{Mesh: v.distant[pose], Material: mat, Transform: m, Color: b.tint.Vec4(1)})
+			p.Instances = append(p.Instances, gfx.Instance{MotionID: uint64(i+2) * 8, Mesh: v.distant[pose], Material: mat, Transform: m, Color: b.tint.Vec4(1)})
 		} else {
 			model := v.other[0]
 			if i < 6 {
 				model = v.other[1+i%2]
 			}
-			v.fly(p, model, m, float32(math.Mod(float64(phase), tau)), energy, -.33*bank, b.tint)
+			v.fly(p, uint64(i+1), model, m, float32(math.Mod(float64(phase), tau)), energy, -.33*bank, b.tint)
 		}
 	}
 }

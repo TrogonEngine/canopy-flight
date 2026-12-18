@@ -53,3 +53,19 @@ func TestAtmosphereFilterOptions(t *testing.T) {
 		t.Fatal("fog lost floating origin with motion blur disabled", lens)
 	}
 }
+
+func TestMotionOptions(t *testing.T) {
+	cfg := (options{upscale: "fsr1", lowLatency: true}).rendererConfig()
+	if cfg.Upscaler != render.UpscaleFSR1 || cfg.FramesInFlight != 1 {
+		t.Fatalf("upscaler %q, frames in flight %d", cfg.Upscaler, cfg.FramesInFlight)
+	}
+	for _, o := range []options{
+		{interpolate: true},
+		{interpolate: true, dir: "frames", aa: "spatial"},
+		{interpolate: true, dir: "frames", fast: true},
+	} {
+		if err := run(o); err == nil || err.Error() != "-interpolate requires -output and -aa taa or taa4x" {
+			t.Fatalf("interpolation options %+v returned %v", o, err)
+		}
+	}
+}

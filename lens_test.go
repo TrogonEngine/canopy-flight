@@ -20,7 +20,7 @@ func TestFlightLens(t *testing.T) {
 	}
 	f.paused = false
 	v.noMotion, v.noGrade, v.noDOF = true, true, true
-	if got := v.flightLens(f, 720, 3.2); got != (gfx.LensEffects{Origin: l.Origin}) {
+	if got := v.flightLens(f, 720, 3.2); got != (gfx.Lens{Origin: l.Origin}) {
 		t.Fatal("disabled lens must retain only the floating origin", got)
 	}
 }

@@ -16,7 +16,7 @@ func TestBirdShadowRange(t *testing.T) {
 	var p gfx.FramePacket
 	for _, distance := range []float32{0, 5, 12, 13, 31, 32, 33, 58, 59} {
 		p.Reset()
-		v.fly(&p, bird{}, at(v3{0, 0, -distance}), 1, .45, 0, white)
+		v.fly(&p, 0, bird{}, at(v3{0, 0, -distance}), 1, .45, 0, white)
 		if len(p.Instances) != 7 {
 			t.Fatal("unexpected articulated mesh count", len(p.Instances))
 		}
@@ -65,7 +65,7 @@ func TestPlumageLight(t *testing.T) {
 		Environment: gfx.Environment{NoAO: true, NoBloom: true},
 		Sun:         gfx.DirectionalLight{Ambient: .13, Direction: v3{0, -1, .1}},
 	}
-	v.fly(&p, v.hero, mgl32.Ident4(), .4, .26, -.55, white)
+	v.fly(&p, 0, v.hero, mgl32.Ident4(), .4, .26, -.55, white)
 	draw := func() []byte {
 		t.Helper()
 		pixels := make([]byte, w*h*4)
@@ -126,7 +126,7 @@ func TestPlumageLight(t *testing.T) {
 	p.Sun.Direction = v3{1, -1, 0}
 	p.Sun.ShadowDistance = 12
 	p.Instances = nil
-	v.fly(&p, v.hero, at(v3{-1.4, 3, 0}), 0, .05, 0, white)
+	v.fly(&p, 0, v.hero, at(v3{-1.4, 3, 0}), 0, .05, 0, white)
 	count := len(p.Instances)
 	if err := ocean.Append(&p, render.OceanFrame{}); err != nil {
 		t.Fatal(err)
@@ -237,7 +237,7 @@ func TestTrogonWingbeat(t *testing.T) {
 	var reach [2]float32
 	for i := range 24 {
 		p.Reset()
-		v.fly(&p, v.hero, mgl32.Ident4(), float32(i)*tau/24, .65, 0, white)
+		v.fly(&p, 0, v.hero, mgl32.Ident4(), float32(i)*tau/24, .65, 0, white)
 		var left, right v3
 		for _, in := range p.Instances {
 			if in.Mesh != v.hero.hand {
@@ -259,5 +259,24 @@ func TestTrogonWingbeat(t *testing.T) {
 	}
 	if reach[0] >= reach[1] {
 		t.Fatal("wing did not fold on recovery", reach)
+	}
+}
+
+func TestBirdMotionSlots(t *testing.T) {
+	var v view
+	for _, phase := range []float32{0, 2} {
+		var frame gfx.FramePacket
+		for id := range uint64(3) {
+			v.fly(&frame, id, v.hero, mgl32.Ident4(), phase, .4, 0, white)
+		}
+		if len(frame.Instances) != 21 {
+			t.Fatal("expected seven articulated parts per bird")
+		}
+		for i, part := range frame.Instances {
+			want := uint64(8*(i/7) + i%7 + 1)
+			if part.MotionID != want {
+				t.Fatalf("motion ID for part %d = %d, want %d", i, part.MotionID, want)
+			}
+		}
 	}
 }

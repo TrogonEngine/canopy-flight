@@ -161,14 +161,14 @@ fn noise(p:vec2<f32>)->f32{
     c=pigment*lit+foliage_sheen(n,-dir,visibility)*0.75;
  }else if v.kind>3.5{
     let ground=vec2<f32>(v.world.x,v.world.z-v.time);
-    let patch=noise(ground*0.87)+0.43*noise(ground*6.5);
+    let soilPatch=noise(ground*0.87)+0.43*noise(ground*6.5);
     if v.tint.r>0.38 {
         let sand=mix(vec3<f32>(0.13,0.084,0.044),vec3<f32>(0.91,0.68,0.42),smoothstep(0.04,0.68,v.world.y));
-        let scrub=vec3<f32>(0.018,0.097,0.047)*(0.36+patch);
-        c=mix(sand*(0.44+0.46*patch+0.043*sin(ground.x*6.0+patch*4.0)),scrub,smoothstep(0.81,1.64,v.world.y+0.16*patch));
+        let scrub=vec3<f32>(0.018,0.097,0.047)*(0.36+soilPatch);
+        c=mix(sand*(0.44+0.46*soilPatch+0.043*sin(ground.x*6.0+soilPatch*4.0)),scrub,smoothstep(0.81,1.64,v.world.y+0.16*soilPatch));
         c*=vec3<f32>(0.24,0.35,0.49)*ao+vec3<f32>(0.86,0.72,0.51)*direct;
     } else {
-        c*=0.47+0.68*patch;
+        c*=0.47+0.68*soilPatch;
     }
 #endif
  }
