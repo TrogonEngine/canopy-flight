@@ -46,11 +46,14 @@
     const response = await fetch('canopy.wasm');
     if (!response.ok) throw Error('Missing canopy.wasm. Run web/build.sh and reload.');
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
-    canvas.focus();
+    message.textContent = 'Preparing the first frame…';
+    window.addEventListener('canopy-ready', () => {
+      canvas.focus();
+      message.textContent = 'WASD to steer · Space to boost · C for camera · P to pause · R to reset';
+    }, { once: true });
     canvas.addEventListener('keydown', event => {
       if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
     });
-    message.textContent = 'WASD to steer · Space to boost · C for camera · P to pause · R to reset';
     await go.run(instance);
   }
   fly().catch(err => { message.textContent = err.message; });
