@@ -2,7 +2,7 @@
 
 Guide a trogon through a mountain rainforest in Brazil. The flight starts in the Serra do Mar, among palms, flowers and hanging vines. Leave the controls alone and the bird climbs above the canopy, follows the ridges and glides back into the trees. The default flock includes 135 other birds.
 
-[Forest flight](media/broadleaf.mp4) · [Earlier coastal profile flight](media/profile.mp4) · [Mountain flight](media/ridge.png) · [Bird close-up](media/profile.png) · [Coastal shadows](media/shadows.png)
+[Forest flight](media/temporal.mp4) · [AA comparison](media/aa-comparison.mp4) · [Earlier coastal profile flight](media/profile.mp4) · [Mountain flight](media/ridge.png) · [Bird close-up](media/profile.png) · [Coastal shadows](media/shadows.png)
 
 ![The trogon and its companions flying through mist](media/rays.png)
 
@@ -21,9 +21,13 @@ Compare the same flight at 1280 × 720 with the same camera and seed.
 | Wing markings, eye and foam | [Coast before](media/profile-before.png) | [Coast now](media/profile-native.png) |
 | Canopy and distant flock | [Forest before](media/forest-before.png) | [Forest now](media/rays.png) |
 
-The default `-aa quality` combines 4× geometry sampling with an edge filter applied after fog, blur and grading. The software backend uses the edge filter alone. Choose `-aa spatial` to keep that filter with a single geometry sample on Vulkan. Other choices are `fxaa`, `msaa4x`, `auto` and `off`. Geometry AA uses the current frame, so thin moving leaves can still shimmer.
+Watch [the same two seconds side by side](media/aa-comparison.mp4). The left side uses [spatial AA with 4× MSAA](media/broadleaf.mp4). The right side uses [full-scene temporal AA with 4× MSAA](media/temporal.mp4). Both flights use the same camera, birds and atmosphere filter at 960 × 540 and 24 fps.
 
-The default atmosphere filter smooths light shafts and mist across matching depths, then reuses fog from the previous camera position. Compare [unfiltered mist](media/air-unfiltered.png) with [filtered mist](media/rays.png) in the gap between the trees. A single PNG shows the spatial filter. The [flight clip](media/broadleaf.mp4) also uses temporal accumulation. Use `-no-air-filter` for the original sampling. The filter stays off with `-fast`, `-full-atmosphere` and `-supersample`.
+The default `-aa taa4x` combines four geometry samples per pixel with TrogonEngine’s eight-position temporal filter. The first frame of a flight or camera cut uses a centred spatial sample, so a single PNG cannot show accumulation. Watch fine leaves against the mist and the wing tips in motion. Fast independent movement can still leave short trails.
+
+Use `-aa taa` for temporal AA with one geometry sample. The software backend chooses this automatically for `taa4x`. Use `-aa quality` or `-aa spatial` to disable scene history with four or one geometry samples respectively on Vulkan. Other choices are `fxaa`, `msaa4x`, `auto` and `off`. The `-fast` and `-supersample` modes still default to `fxaa` and `off`.
+
+The default atmosphere filter smooths light shafts and mist across matching depths, then reuses fog from the previous camera position. Compare [unfiltered mist](media/air-unfiltered.png) with [filtered mist](media/rays.png) in the gap between the trees. A single PNG shows the spatial filter. The [spatial AA clip](media/broadleaf.mp4) uses temporal accumulation for fog alone. Use `-no-air-filter` for the original sampling. The filter stays off with `-fast`, `-full-atmosphere` and `-supersample`.
 
 Native 4× MSAA lets leaves and distant mist share a pixel. Compare the palm fronds below the red bird with [one fog depth](media/air-before.png) and [separate foreground and background fog](media/air-unfiltered.png). Use `-no-sample-air` to disable this treatment. It works with both the default half-resolution fog and `-full-atmosphere`.
 
