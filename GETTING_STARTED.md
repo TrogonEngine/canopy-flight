@@ -43,6 +43,30 @@ A single PNG has no previous camera pose. To capture motion blur, render a seque
 go run . -offline -frames 72 -fps 24 -output flight-frames
 ```
 
+## GPU flock stress test
+
+[Watch 100,000 birds in motion](media/murmuration.mp4) · [See the million-bird frame](media/million-birds.png)
+
+Run from this directory to fly above the canopy with a million additional birds.
+
+```sh
+go run . -offline -birds 0 -murmuration 1000000
+```
+
+Start at 100,000 for a more open formation. The `-murmuration` flag accepts 0 through 1,000,000 and defaults to zero. The regular `-birds` companions and the lead trogon are separate. The flock size is saved with the flight. Use `-seed` to change the formation and `-time` to begin farther along the route.
+
+Three travelling waves steer groups of up to 128 birds. The GPU animates their wings and local movement using four blend shapes per group. The test stresses geometry, shading and shadows. The motion is procedural and does not simulate a million independent AI agents.
+
+### Measure frame time
+
+```sh
+GOD3_GFX_BACKEND=vulkan go test -run '^$' -bench '^BenchmarkMurmurationGPU$' -benchtime=60x -v .
+```
+
+This runs the same 1280×720 view with 0, 10,000, 100,000, 500,000 and 1,000,000 flock birds. The route stays fixed while the birds and atmosphere animate. Each timed frame includes scene preparation, rendering and synchronous readback. Startup, warmup and PNG encoding are excluded. The benchmark rejects software adapters and checks that all expected chunks are submitted for GPU morphing.
+
+Use `CANOPY_CPU_CASTERS=1` to compare CPU shadow culling on the same GPU. Use `CANOPY_FAST=1` for the reduced resolution preset. The GPU caster count includes forest objects and counts candidates before rejection. Draw counts cover the whole frame.
+
 ## Browser demo
 
 Build the same flight as WebAssembly with Go 1.27.1. Run these commands from the checkout on Linux or macOS.

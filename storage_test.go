@@ -47,7 +47,7 @@ func TestCheckpoint(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	t.Setenv("HOME", dir)
 	t.Setenv("AppData", dir)
-	o := options{lat: startLat, lon: startLon, bearing: 8, birds: 27, seed: 53}
+	o := options{lat: startLat, lon: startLon, bearing: 8, birds: 27, swarm: 123456, seed: 53}
 	f := initial(o)
 	for range 180 {
 		f.advance(1.0/60, 1, 1, true, 1000)
@@ -59,7 +59,7 @@ func TestCheckpoint(t *testing.T) {
 	if err := next.restore(); err != nil {
 		t.Fatal(err)
 	}
-	if !next.offline || next.seed != o.seed || next.birds != o.birds || next.lat != o.lat || next.lon != o.lon || next.bearing != o.bearing || initial(next) != f {
+	if !next.offline || next.seed != o.seed || next.swarm != o.swarm || next.birds != o.birds || next.lat != o.lat || next.lon != o.lon || next.bearing != o.bearing || initial(next) != f {
 		t.Fatal("saved position or route changed", next, initial(next), f)
 	}
 }

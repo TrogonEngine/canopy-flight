@@ -20,6 +20,7 @@ const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
+	swarm                    murmuration
 	overhead, midday         bool
 	trees                    nursery
 	noAO, noShadows          bool
@@ -59,6 +60,7 @@ func config() render.Config {
 }
 func (o options) rendererConfig() render.Config {
 	cfg := config()
+	cfg.GPUShadowCulling = o.swarm > 0
 	cfg.Upscaler = render.Upscaler(o.upscale)
 	if o.lowLatency {
 		cfg.FramesInFlight = 1
@@ -104,6 +106,9 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		return nil, err
 	}
 	if err := v.setupBirds(); err != nil {
+		return nil, err
+	}
+	if err := v.setupSwarm(o.seed, o.swarm); err != nil {
 		return nil, err
 	}
 	g := shape("pollen", pollen)
@@ -185,6 +190,10 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	eye = center.Add(eye.Sub(center).Mul(1 - .17*sideView))
 	eye[1] -= .32 * sideView
 	focus = focus.Add(v3{-.19, -.16, .29}.Mul(sideView))
+	if f.swarming {
+		eye = center.Add(yaw(f.camera).Mul4x1(v4{.36, .34, 3.58, 0}).Vec3())
+		focus = center.Add(v3{0, .86, -.35})
+	}
 	if v.overhead {
 		eye = center.Add(v3{.36, 4.8, 2.71})
 		focus = center.Add(v3{0, 0, -.46})
@@ -268,6 +277,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		return err
 	}
 	v.flock(p, f, height)
+	v.swarm.appendTo(p, t, center)
 	bank := -.63*f.bank + .23*sin(t*1.24+.86)
 	pose := at(center).Mul4(yaw(heading)).Mul4(pitch(.06 + slope*.55 + f.climb*.21)).Mul4(roll(bank))
 	energy := .055 + .6*clamp(1.2*sin(t*2.17+.04)+.1+f.climb*.63, 0, 1)
