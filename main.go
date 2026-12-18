@@ -144,12 +144,7 @@ func run(o options) error {
 	if o.png != "" || o.dir != "" || o.video != "" {
 		return capture(o)
 	}
-	fps := 60
-	if runtime.GOOS == "js" {
-		// The browser already schedules one callback per display refresh.
-		fps = 0
-	}
-	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: fps, PreferCanvasFormat: true})
+	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60, PreferCanvasFormat: true})
 	rp := render.NewPlugin(o.rendererConfig())
 	g := &game{o: o, f: initial(o)}
 	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
