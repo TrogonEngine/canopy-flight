@@ -8,6 +8,8 @@ Guide a trogon through a mountain rainforest in Brazil. The flight starts in the
 
 [Compare the same forest view with enhanced shafts disabled](media/rays-off.png)
 
+[Photograph a flight over the rainforest](https://trogonengine.github.io/docs/tutorials/canopy-flight/) · [Rendering guide](https://trogonengine.github.io/docs/render/) · [Trogon tutorials](https://trogonengine.github.io/docs/tutorials/)
+
 ## Image quality
 
 Compare [the original procedural trees](media/broadleaf-before.png) with [their new branching structure](media/broadleaf.png) or [fast mode](media/broadleaf-fast.png). The three captures share lighting and camera position.
