@@ -24,29 +24,9 @@ The first detail transition follows each object's origin. Tree parts with the sa
 
 In quality mode on Vulkan, the engine estimates each leaf edge from the alpha gradient. Halfway through a transition the detailed and reduced meshes each receive two of the four colour samples. Fog uses these depths to distinguish nearby leaves from bright mist in the gaps. Ambient occlusion still uses one depth per pixel.
 
-To compare the two MSAA options, start with `go run . -offline -time 2 -no-air-filter -width 1280 -height 720`. Use a different `-png` filename for each run.
+Inland trees begin their first detail transition at 39 metres and finish at 54 metres. Low coastal sections use 70–91 metres. With `-fast`, the ranges are 24–39 metres inland and 54–73 metres on the coast.
 
-| Capture | Additional flags |
-| --- | --- |
-| Both off | `-no-coverage -no-sample-air` |
-| Leaf coverage only | `-no-sample-air` |
-| Fog sampling only | `-no-coverage` |
-| Both on | None |
-| Reference | `-supersample` |
-
-The reference renders at 2560 × 1440 and resolves to 1280 × 720. The table below shows the original root mean square error across the PNG's RGB channels in 8-bit values. Lower values mean a closer match to this reference. This measures one still on Mesa's Vulkan software driver and leaves motion and frame time unmeasured.
-
-| Region | Both off | Leaf coverage only | Fog sampling only | Both on |
-| --- | ---: | ---: | ---: | ---: |
-| Full frame | 6.465 | 6.180 | 6.398 | 5.908 |
-| Leftmost 400 columns | 5.570 | 5.161 | 5.553 | 5.121 |
-
-| Section | Normal transition | Fast transition |
-| --- | ---: | ---: |
-| Inland | 39–54 m | 24–39 m |
-| Low coast | 70–91 m | 54–73 m |
-
-These distances apply to the first transition, including the removal of small plants. Coastal sections use the terrain height at their starting centre, with the same 110 m threshold as the coastal horizon. The later transitions from trees to grouped crowns and from groups to open space use the bounds of a whole section.
+The first transition also removes small plants. The terrain height at the start of each section determines whether it uses the coastal range. The later transitions use the bounds of a whole section.
 
 ## Imported trees
 
@@ -58,16 +38,11 @@ The demo embeds the optimized files and uses the engine’s existing foliage lig
 
 ### Rendering cost
 
-| Model | Original triangles | Close triangles | Distant triangles |
-| --- | ---: | ---: | ---: |
-| Island Tree 01 | 1,599,403 | 2,985 | 6 |
-| Island Tree 02 | 1,072,213 | 2,983 | 6 |
-| Island Tree 03 | 2,085,320 | 2,986 | 6 |
-| Tree Small 02 | 2,062,487 | 2,985 | 6 |
+The close meshes use 2,983 to 2,986 triangles per tree. Each distant mesh uses six triangles.
 
 Each close tree combines a simplified trunk with 64 foliage clusters. The asset builder fits three curved surfaces to the leaf depths in each cluster. Each surface has a 3 × 3 vertex grid and a 128-pixel tile. TrogonEngine draws both sides using one set of triangle indices. The distant mesh uses three intersecting views of the whole tree. The trunk and leaves share an origin, so they fade together into the distant model. Individual surfaces can still show at grazing angles.
 
-Each species shares one 2048 × 2048 foliage atlas and one 1024 × 1024 bark texture across its instances. All four species together use about 107 MiB of uncompressed RGBA texture data including mipmaps, up from 43 MiB. Use `-no-imported-trees` to skip this memory cost.
+Each species shares one 2048 × 2048 foliage atlas and one 1024 × 1024 bark texture across its instances. All four species together use about 107 MiB of uncompressed RGBA texture data including mipmaps. Use `-no-imported-trees` to skip this memory cost.
 
 ## Palms
 

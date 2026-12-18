@@ -12,7 +12,7 @@ go run .
 
 Use Go 1.27.1. A standalone clone downloads the engine versions pinned in [go.mod](go.mod). No sibling checkouts are required.
 
-When developing the engine, include Canopy Flight in the parent Go workspace alongside the matching engine modules. Run `go run ./canopy-flight -offline` from the workspace root. To compare a local change with the pinned build, run `GOWORK=off go run . -offline` from this directory.
+When developing the engine, include Canopy Flight in the parent Go workspace alongside the matching engine modules. Run `go run ./canopy-flight -offline` from the workspace root. To run the pinned build, use `GOWORK=off go run . -offline` from this directory.
 
 | Control | Action |
 | --- | --- |
@@ -43,7 +43,7 @@ A single PNG has no previous camera pose. To capture motion blur, render a seque
 go run . -offline -frames 72 -fps 24 -output flight-frames
 ```
 
-## GPU flock stress test
+## Fly with the flock
 
 [Watch 64,000 birds turn over the valley at sunset](media/murmuration.mp4) · [See the million-bird frame](media/million-birds.png)
 
@@ -68,16 +68,6 @@ go run . -offline -flock-camera -murmuration 64000 \
 
 The desktop exporter streams frames directly to FFmpeg. Install FFmpeg with libx264 on your path and choose an unused filename with an existing parent directory. MP4 capture requires even dimensions. Each output frame is rendered at a fixed timestep. The 20-second clip is silent.
 
-### Measure frame time
-
-```sh
-GOD3_GFX_BACKEND=vulkan go test -run '^$' -bench '^BenchmarkMurmurationGPU$' -benchtime=60x -v .
-```
-
-This runs the same 1280×720 view with 0, 10,000, 100,000, 500,000 and 1,000,000 flock birds. The route stays fixed while the birds and atmosphere animate. Each timed frame includes scene preparation, rendering and synchronous readback. Startup, warmup and PNG encoding are excluded. The benchmark rejects software adapters and checks that all expected chunks are submitted for GPU morphing.
-
-Use `CANOPY_CPU_CASTERS=1` to compare CPU shadow culling on the same GPU. Use `CANOPY_FAST=1` for the reduced resolution preset. The GPU caster count includes forest objects and counts candidates before rejection. Draw counts cover the whole frame.
-
 ## Browser demo
 
 Build the same flight as WebAssembly with Go 1.27.1. Run these commands from the checkout on Linux or macOS.
@@ -87,13 +77,13 @@ Build the same flight as WebAssembly with Go 1.27.1. Run these commands from the
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost:8080](http://localhost:8080) in a WebGPU browser with hardware acceleration. The first load transfers about 39 MiB. The browser starts in Fast mode with bundled terrain. Select [TAA + FSR 1](http://localhost:8080/?quality=temporal) for temporal filtering and sharper edges. Changing presets restarts the flight. Press **C** to switch cameras. Use the desktop version for save files and PNG exports.
+Open [localhost:8080](http://localhost:8080) in a WebGPU browser with hardware acceleration. The first load transfers about 39 MiB. The browser starts in Fast mode with bundled terrain. Select [TAA + FSR 1](http://localhost:8080/?quality=temporal) for temporal filtering and sharper edges. Changing presets restarts the flight. Press **C** to switch cameras. Use the desktop version for save files, PNG captures and MP4 exports.
 
 Tested in Chromium with hardware Vulkan. Headless software rendering produced a blank canvas. If WebGPU is unavailable, [watch the native flight](media/temporal.mp4).
 
 ## Upscaling and motion
 
-Use `go run . -offline -upscale fsr1 -low-latency` to shade at 75% of each display dimension and reconstruct detail with AMD FSR 1. The low-latency option limits the GPU queue to one frame. Both settings are optional. For a comparison at the same resolution, run `-fast -upscale bilinear` and then `-fast -upscale fsr1`.
+Use `go run . -offline -upscale fsr1 -low-latency` to render at 75% of each display dimension and reconstruct detail with AMD FSR 1. The low-latency option limits the GPU queue to one frame.
 
 Temporal AA tracks individual bird parts as they move. To export a one-second sequence with a GPU-generated midpoint between each pair of rendered frames, choose a fresh output directory.
 
@@ -107,21 +97,11 @@ Play the 47 PNG files at 48 fps. Even-numbered images are rendered frames. Odd n
 
 The [tree guide](TREES.md) covers procedural branches, imported tree models and texture costs. Use `-no-imported-trees` to fly the same route with procedural trees alone.
 
-Watch [the same two seconds side by side](media/aa-comparison.mp4). The left side uses [spatial AA with 4× MSAA](media/broadleaf.mp4). The right side uses [full-scene temporal AA with 4× MSAA](media/temporal.mp4). Both flights use the same camera, birds and atmosphere filter at 960 × 540 and 24 fps.
-
 The default `-aa taa4x` combines four geometry samples per pixel with TrogonEngine’s eight-position temporal filter. The first frame of a flight or camera cut uses a centred spatial sample, so a single PNG cannot show accumulation. Watch fine leaves against the mist and the wing tips in motion. Fast independent movement can still leave short trails.
 
 Use `-aa taa` for temporal AA with one geometry sample. The software backend chooses this automatically for `taa4x`. Use `-aa quality` or `-aa spatial` to disable scene history with four or one geometry samples respectively on Vulkan. Other choices are `fxaa`, `msaa4x`, `auto` and `off`. The `-fast` and `-supersample` modes still default to `fxaa` and `off`.
 
-Use `go run . -offline -time 2` to compare leaves against the mist. Keep the camera and seed fixed and change one option at a time.
-
-| Option | What changes | BenchmarkFlightFrame setting |
-| --- | --- | --- |
-| `-no-air-filter` | Disable spatial smoothing and fog history | `CANOPY_NO_AIR_FILTER=1` |
-| `-no-sample-air` | Use one fog depth at MSAA edges | `CANOPY_NO_SAMPLE_AIR=1` |
-| `-no-coverage` | Use whole-pixel leaf masks with MSAA | `CANOPY_NO_COVERAGE=1` |
-
-The atmosphere filter stays off with `-fast`, `-full-atmosphere` and `-supersample`. Per-sample fog depth works at both half and full atmosphere resolution.
+Use `-no-air-filter` to disable fog smoothing and history, `-no-sample-air` for one fog depth per pixel, or `-no-coverage` for whole-pixel leaf masks.
 
 The [1080p profile](media/profile.png) uses `-supersample`. TrogonEngine computes four independent colours and depths for each output pixel. This costs substantially more memory and shading time. It defaults to no additional AA. Use `-fast` separately for reduced resolution and FXAA. An explicit `-aa` overrides either default.
 
@@ -129,14 +109,6 @@ The [1080p profile](media/profile.png) uses `-supersample`. TrogonEngine compute
 go run . -offline -coast -profile -time .35 -width 1920 -height 1080 -supersample -png trogon.png
 go run . -offline -time 2 -aa spatial
 ```
-
-<details>
-<summary>Earlier flight videos</summary>
-
-- Forest — [Tree models](media/trees.mp4) · [Light shafts](media/rays.mp4) · [Camera effects](media/motion.mp4) · [Long flight](media/flight.mp4)
-- Coast — [Shadows on waves](media/shadows.mp4) · [Profile flight](media/profile.mp4) · [Wingbeat](media/plumage.mp4) · [Earlier models](media/coast.mp4)
-
-</details>
 
 ## Birds and their shadows
 
@@ -178,10 +150,9 @@ The route follows a great circle with a winding local clearing. Steering stays w
 
 ### Mountain terrain and weather
 
-Use `-measured-terrain` to compare the ridges with the original elevation tile. The engine adds relief in two bands with 285 m and 96 m spacing. This varies the heights and silhouettes of distant peaks. The 86 m on either side of the flight path and low coastal terrain keep the original elevation samples. The shader projects rock strata along two vertical planes to keep cliff detail visible. Mountain trees follow the triangle under each root, with shorter trees on steep slopes and exposed rock on cliffs. The automatic camera rises above the trees to expose the skyline.
+Use `-measured-terrain` to fly over the original elevation samples. By default the engine adds relief in two bands with 285 m and 96 m spacing. This varies the heights and silhouettes of distant peaks. The 86 m on either side of the flight path and low coastal terrain keep the original elevation samples. The shader projects rock strata along two vertical planes to keep cliff detail visible. Mountain trees follow the triangle under each root, with shorter trees on steep slopes and exposed rock on cliffs. The automatic camera rises above the trees to expose the skyline.
 
 ```sh
-go run . -offline -time 9.5
 go run . -offline -time 9.5 -measured-terrain
 ```
 
@@ -189,9 +160,7 @@ The cloud bank drifts between 1,033 and 1,146 metres. Four local wind corridors 
 
 Use `-cloud-shadows` to let the moving bank shade mountains, trees, birds, waves and sunlit mist. Both `-no-clouds` and `-no-shadows` override it. The effect varies with the sun angle and the cloud cover along the route.
 
-### Compare the lighting
-
-Run `go run . -offline -time 2` under the canopy and try `-no-ao`, `-no-shadows`, `-no-wind`, `-no-fog` or `-no-rays` individually. To check the cloud bank above the valley, repeat the flight at `-time 9.5` with and without `-no-clouds`.
+### Lighting
 
 The engine renders three 1,536-pixel sun shadow maps out to 96 metres, plus screen-space ambient occlusion and contact shadows. TrogonEngine supplies the sky, distance haze, moving clouds and volumetric mist through `render.HumidAtmosphere` inland and `render.CoastalAtmosphere` on coastal starts. The flight passes ground height, time, wind and world origin to the engine. Mist uses up to 24 samples per ray inland with enhanced shafts and 18 on the coast. The coastal mist stays at sea level when the camera crosses the shore. Clouds use up to 16. The renderer checks shadow maps along the view ray and estimates light lost on the path towards the sun. A green tint near the ground approximates reflected light. Use `-no-rays` to disable the enhanced shafts or `-full-atmosphere` to disable the depth-aware half-resolution pass. Use `-no-fog` to disable local mist and `-no-haze` to remove distance haze. Combine both to disable both layers.
 
@@ -207,21 +176,12 @@ Each Brazilian starting tile ships in the executable. The worker keeps 16 decode
 
 Use `-fast` for a 75% scene resolution along each axis, two 768-pixel shadow maps out to 62 metres, 13 mist samples, 10 cloud samples and a reduced camera blur budget. Procedural palms and broadleaf trees use their reduced meshes at all distances in this mode. The first transition for imported trees and the understory moves to 24–39 metres inland and 54–73 metres in low coastal sections. The renderer separates off-camera rigid casters so they can shadow the view without drawing into the camera depth or colour passes.
 
-Measure a warmed flight at 960 × 540 with synchronous readback. Both commands use the same 12 poses per scene. Set `CANOPY_AA=fxaa` to compare antialiasing at native resolution or `CANOPY_FULL_AIR=1` to measure full-resolution atmosphere.
-
-```sh
-GOD3_GFX_BACKEND=vulkan go test -run '^$' -bench BenchmarkFlightFrame -benchtime=12x .
-CANOPY_FAST=1 GOD3_GFX_BACKEND=vulkan go test -run '^$' -bench BenchmarkFlightFrame -benchtime=12x .
-```
-
 - The generator paints two 512 × 512 textures at startup for broadleaf branches and palm fronds. With grouping enabled it also paints two hillside tree profiles, one with a broad crown and one with layered branches. The two branch textures pack leaf slopes, pigment and cutout coverage into one sample. Light follows the fold of each leaf. Distant hillside profiles keep their baked colours. The depth and colour passes use the same alpha threshold. Each smaller mip level averages leaf colours by coverage and protects the cutout silhouettes.
 - Nearby procedural broadleaf trees use `render.BroadleafTree` with 28–36 clusters and four curved sprays per cluster. The reduced meshes retain the same branch tips and use one spray per cluster. Grouped crowns use 21 simpler sprays. Trunks use tapered cross sections, with smooth normals and procedural bark. The renderer shares these meshes across trees. Individual leaves add no simulation objects. Overlapping fronds still cost pixel work.
 - TrogonEngine’s `StripWindow` keeps 14 sections of 32 metres loaded, six behind the bird, the current section and seven ahead. Terrain and vegetation use the same 185-metre draw range in both directions. The extra coverage costs memory and keeps the beach and palms in view when the side camera looks back along the route. A bounded channel queues up to four more generated sections. The render thread uploads new terrain and retires old meshes.
 - Each section is a renderer cell with its own spatial indices. The first transition uses `StaticCell.PivotLOD` to blend individual trees at 39–54 metres from their origins inland and 70–91 metres in low coastal sections. The longer coastal range keeps shoreline plants visible across the water. The switch to grouped crowns still uses the section bounds at 95–117 metres. Sections fade out at 142–166 metres. A spatially indexed layer extends the canopy across the slopes and coast up to 718 metres ahead and 480 metres behind. The renderer uses `AppendStaticRange` to skip tree groups outside the moving window before copying them to the frame. Each distant hillside tree shares an 8-triangle mesh with three intersecting sheets and a tilted upper layer. The cutouts can still look flat at grazing angles. Open beaches retain distant palm trunks. Use `-individual-trees` to disable grouping and the extra clusters. The crossfades can show a fine dither pattern. The thresholds are identical in both directions so saved flights can reproduce the same level. Camera-relative translations keep the geometry close to the origin as double-precision route distance grows.
 - The bird material uses TrogonEngine’s `plumage.wgsl` for sky reflections, highlights along the feathers and backlighting through thin edges. Press C to change the viewing angle. The trogon and companions up to 58 metres ahead cast shadows when the receiver is within the active shadow range. Birds farther ahead still receive shadows.
 - Nearby birds animate seven parts. Birds farther than 32 metres ahead use one instance selected from 13 wing poses. Formation motion is calculated once per group.
-- The renderer can still spend substantial time on dense close-up geometry. Compare frame times on the actual target GPU. Each supplied video uses fixed timesteps and does not measure interactive performance.
-
 ## Capture and verify
 
 ```sh
