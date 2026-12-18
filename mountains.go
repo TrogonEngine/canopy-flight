@@ -45,6 +45,9 @@ func (a *atlas) mountains(g *grove, start float64) error {
 	m.Vertices = make([]float32, width*rows*12)
 	m.Indices = make([]uint32, 0, (width-1)*(rows-1)*6)
 	for j := range rows {
+		if err := a.yieldTerrain(); err != nil {
+			return err
+		}
 		z := float64((j - ridgeBehind) * ridgeStep)
 		for i := range width {
 			x := float64(ridgeX(i))
@@ -69,6 +72,9 @@ func (a *atlas) mountains(g *grove, start float64) error {
 	}
 	atHeight := func(x, z int) float32 { return m.Vertices[(z*width+x)*12+1] }
 	for j := range rows {
+		if err := a.yieldTerrain(); err != nil {
+			return err
+		}
 		for i := range width {
 			l, r := atHeight(max(0, i-1), j), atHeight(min(width-1, i+1), j)
 			b, f := atHeight(i, max(0, j-1)), atHeight(i, min(rows-1, j+1))

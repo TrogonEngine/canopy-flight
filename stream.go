@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/trogonengine/core/contracts/gfx"
@@ -31,6 +32,9 @@ func (b *shelf) bed(x, z float32) float32 {
 func (a *atlas) distantForest(g *grove, seed uint64, plants nursery) ([]gfx.Instance, error) {
 	out := make([]gfx.Instance, 0, 14000)
 	for row := -standRear/8 - 1; row*8 <= standRange+8*strip+4; row++ {
+		if err := a.yieldTerrain(); err != nil {
+			return nil, err
+		}
 		key := g.number*4 + int64(row)
 		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
 		for col := -64; col <= 64; col++ {
@@ -181,6 +185,17 @@ type stream struct {
 	horizonBase int64
 }
 
+// yieldTerrain lets the browser present and process input between small
+// batches of prefetched terrain rows. Gosched alone cannot return to JS.
+func (a *atlas) yieldTerrain() error {
+	if runtime.GOOS == "js" && !a.yieldAt.IsZero() && time.Now().After(a.yieldAt) {
+		time.Sleep(time.Millisecond)
+		a.yieldAt = time.Now().Add(2 * time.Millisecond)
+		return a.ctx.Err()
+	}
+	return nil
+}
+
 func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel, s.done, s.queue = cancel, make(chan struct{}), make(chan *grove, 4)
@@ -194,6 +209,9 @@ func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 				return
 			}
 			horizon := i == window.Current || i > window.Current && i%8 == 0
+			if runtime.GOOS == "js" && i > window.Last {
+				a.yieldAt = time.Now().Add(2 * time.Millisecond)
+			}
 			chunk, err := a.generate(i, l, n, horizon)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -388,6 +406,9 @@ func (a *atlas) coastalHorizon(g *grove, start float64) error {
 	g.shelf = new(shelf)
 	tint := rgb(0xd7b376)
 	for j := -shelfBehind; j < 116; j++ {
+		if err := a.yieldTerrain(); err != nil {
+			return err
+		}
 		z := float64(min(j, 80)*8 + max(0, j-80)*40)
 		var previous v3
 		for i := range line {
