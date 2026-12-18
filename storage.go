@@ -102,7 +102,7 @@ func (k tileKey) name() string { return fmt.Sprintf("terrarium-%d-%d-%d.png", zo
 type checkpoint struct {
 	Lat, Lon, Heading, Distance                         float64
 	Seed                                                uint64
-	Birds                                               int
+	Birds, Swarm                                        int
 	Clock, Alt, Side, Camera, Speed, Bank, Climb, Angle float32
 	Manual                                              bool
 }
@@ -119,7 +119,7 @@ func saveFlight(o options, f flight) error {
 	if err != nil {
 		return err
 	}
-	c := checkpoint{Lat: o.lat, Lon: o.lon, Heading: o.bearing, Distance: f.distance, Seed: o.seed, Birds: o.birds, Clock: f.clock, Alt: f.alt, Side: f.side, Camera: f.camera, Speed: f.speed, Bank: f.bank, Climb: f.climb, Angle: f.angle, Manual: f.manual}
+	c := checkpoint{Lat: o.lat, Lon: o.lon, Heading: o.bearing, Distance: f.distance, Seed: o.seed, Birds: o.birds, Swarm: o.swarm, Clock: f.clock, Alt: f.alt, Side: f.side, Camera: f.camera, Speed: f.speed, Bank: f.bank, Climb: f.climb, Angle: f.angle, Manual: f.manual}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -143,6 +143,7 @@ func (o *options) restore() error {
 		return fmt.Errorf("invalid saved flight")
 	}
 	o.lat, o.lon, o.bearing, o.seed, o.birds, o.start, o.seconds = c.Lat, c.Lon, c.Heading, c.Seed, c.Birds, c.Distance, 0
+	o.swarm = c.Swarm
 	o.saved = &c
 	return nil
 }

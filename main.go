@@ -21,6 +21,8 @@ import (
 )
 
 type options struct {
+	flockCamera                          bool
+	swarm                                int
 	interpolate, lowLatency              bool
 	aa, upscale                          string
 	noAirFilter                          bool
@@ -41,7 +43,7 @@ type options struct {
 	individualTrees, noImportedTrees     bool
 	cache                                string
 	saved                                *checkpoint
-	png, dir                             string
+	png, dir, video                      string
 	duration                             time.Duration
 }
 
@@ -86,9 +88,12 @@ func main() {
 	flag.StringVar(&o.cache, "cache", cacheDir(), "terrain cache directory, empty to disable")
 	flag.BoolVar(&o.resume, "resume", false, "continue the flight saved with K")
 	flag.BoolVar(&o.autosave, "autosave", false, "save the last position on normal exit")
+	flag.BoolVar(&o.flockCamera, "flock-camera", false, "watch the murmuration from a wide sunset camera")
+	flag.IntVar(&o.swarm, "murmuration", 0, "additional GPU-animated birds in the sky (0 to 1000000)")
 	flag.IntVar(&o.birds, "birds", 135, "number of other birds")
 	flag.IntVar(&o.w, "width", 1280, "width")
 	flag.IntVar(&o.h, "height", 720, "height")
+	flag.StringVar(&o.video, "video", "", "save an MP4 using FFmpeg")
 	flag.StringVar(&o.png, "png", "", "save a single frame")
 	flag.StringVar(&o.dir, "output", "", "directory for a PNG sequence")
 	flag.IntVar(&o.frames, "frames", 120, "frames in sequence")
@@ -101,6 +106,14 @@ func main() {
 	}
 }
 func run(o options) error {
+	if o.video != "" {
+		if o.png != "" || o.dir != "" {
+			return fmt.Errorf("choose one of -video, -png or -output")
+		}
+		if o.w%2 != 0 || o.h%2 != 0 {
+			return fmt.Errorf("-video needs an even width and height")
+		}
+	}
 	if o.fast && o.supersample {
 		return fmt.Errorf("choose either -fast or -supersample")
 	}
@@ -118,11 +131,17 @@ func run(o options) error {
 			return err
 		}
 	}
+	if o.flockCamera && o.swarm == 0 {
+		return fmt.Errorf("-flock-camera requires -murmuration with a positive bird count")
+	}
+	if o.swarm < 0 || o.swarm > maxMurmuration {
+		return fmt.Errorf("-murmuration must be between 0 and %d", maxMurmuration)
+	}
 	if !(math.Abs(o.lat) <= 85 && math.Abs(o.lon) <= 180 && math.Abs(o.bearing) < 1e6 && math.Abs(o.start) < 1e10 && o.seconds >= 0 && o.seconds < 1e7) || o.birds < 0 || o.birds > 10000 || o.w <= 0 || o.h <= 0 || o.w > 8192 || o.h > 8192 || o.frames <= 0 || o.fps <= 0 || o.fps > 240 {
 		return fmt.Errorf("invalid route, population or output size")
 	}
 	o.start += o.seconds * 9
-	if o.png != "" || o.dir != "" {
+	if o.png != "" || o.dir != "" || o.video != "" {
 		return capture(o)
 	}
 	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60})
@@ -151,22 +170,26 @@ func run(o options) error {
 type flight struct {
 	distance                                            float64
 	clock, alt, side, bank, climb, speed, camera, angle float32
-	paused, manual                                      bool
+	swarming, paused, manual                            bool
 }
 
 func initial(o options) flight {
 	if c := o.saved; c != nil {
-		return flight{distance: c.Distance, clock: c.Clock, alt: c.Alt, side: c.Side, camera: c.Camera, speed: c.Speed, bank: c.Bank, climb: c.Climb, angle: c.Angle, manual: c.Manual}
+		return flight{swarming: o.swarm > 0, distance: c.Distance, clock: c.Clock, alt: c.Alt, side: c.Side, camera: c.Camera, speed: c.Speed, bank: c.Bank, climb: c.Climb, angle: c.Angle, manual: c.Manual}
 	}
 	var angle float32
 	if o.profile {
 		angle = 1.04
 	}
-	return flight{camera: angle, angle: angle, distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds)), speed: 9}
+	return flight{swarming: o.swarm > 0, camera: angle, angle: angle, distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds), o.swarm > 0), speed: 9}
 }
 
 // A slow climb opens a view of the ridges before descending under the canopy.
-func cruise(t float32) float32 {
+func cruise(t float32, swarming bool) float32 {
+	if swarming {
+		return 46
+	}
+
 	u := clamp((sin(t*tau/23-1.45)+.34)/1.27, 0, 1)
 	return 13.5 + 22*u*u*(3-2*u)
 }
@@ -190,7 +213,8 @@ func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) 
 	if f.manual {
 		f.alt = clamp(f.alt+dt*f.climb*6, 5, 62)
 	} else {
-		f.alt = mix(f.alt, cruise(f.clock), min(dt*3, 1))
+		targetAlt := cruise(f.clock, f.swarming)
+		f.alt = mix(f.alt, targetAlt, min(dt*3, 1))
 	}
 	f.camera = mix(f.camera, f.angle, min(dt*4, 1))
 }
@@ -317,7 +341,7 @@ func (g *game) Build(app *core.App) error {
 		}
 	}})
 }
-func capture(o options) error {
+func capture(o options) (result error) {
 	dev, err := wgpu.Open(wgpu.Config{Backend: gfx.Backend(os.Getenv("GOD3_GFX_BACKEND"))})
 	if err != nil {
 		return err
@@ -340,6 +364,19 @@ func capture(o options) error {
 	f := initial(o)
 	img := image.NewNRGBA(image.Rect(0, 0, o.w, o.h))
 	count := 1
+	var video *videoWriter
+	if o.video != "" {
+		video, err = startVideo(o)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := video.close(); result == nil {
+				result = err
+			}
+		}()
+		count = o.frames
+	}
 	if o.dir != "" {
 		if err := os.MkdirAll(o.dir, 0755); err != nil {
 			return err
@@ -401,12 +438,21 @@ func capture(o options) error {
 			}
 			path = filepath.Join(o.dir, fmt.Sprintf("%05d.png", index))
 		}
-		if err := savePNG(path, img); err != nil {
+		if video != nil {
+			path = o.video
+			if _, err := video.input.Write(img.Pix); err != nil {
+				return fmt.Errorf("writing video frame %d: %w", i, err)
+			}
+		} else if err := savePNG(path, img); err != nil {
 			return err
 		}
 		if i == 0 || i == count-1 {
 			lat, lon := course(o.lat, o.lon, o.bearing).location(f.distance, float64(v.l.path(f.distance)+f.side))
-			fmt.Printf("%.6f, %.6f | %.1f m terrain | %d instances | %d birds | %s\n", lat, lon, v.stream.ground(v.l.path(f.distance)+f.side, f.distance), len(p.Instances), o.birds+1, path)
+			population := o.birds + o.swarm + 1
+			if v.flockCamera && !v.overhead {
+				population = o.swarm
+			}
+			fmt.Printf("%.6f, %.6f | %.1f m terrain | %d instances | %d birds | %s\n", lat, lon, v.stream.ground(v.l.path(f.distance)+f.side, f.distance), len(p.Instances), population, path)
 		}
 		if i+1 < count {
 			f.advance(1/float32(o.fps), 0, 0, false, v.stream.limit())

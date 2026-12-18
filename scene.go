@@ -20,6 +20,8 @@ const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
+	flockCamera              bool
+	swarm                    murmuration
 	overhead, midday         bool
 	trees                    nursery
 	noAO, noShadows          bool
@@ -59,6 +61,7 @@ func config() render.Config {
 }
 func (o options) rendererConfig() render.Config {
 	cfg := config()
+	cfg.GPUShadowCulling = o.swarm > 0
 	cfg.Upscaler = render.Upscaler(o.upscale)
 	if o.lowLatency {
 		cfg.FramesInFlight = 1
@@ -85,7 +88,8 @@ func (o options) rendererConfig() render.Config {
 
 func newView(r *render.Renderer, o options) (*view, error) {
 	v := &view{
-		overhead: o.overhead, midday: o.midday,
+		flockCamera: o.flockCamera,
+		overhead:    o.overhead, midday: o.midday,
 		noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade,
 		noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, cloudShadows: o.cloudShadows,
 		noAO: o.noAO, noFog: o.noFog, noHaze: o.noHaze, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
@@ -104,6 +108,9 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		return nil, err
 	}
 	if err := v.setupBirds(); err != nil {
+		return nil, err
+	}
+	if err := v.setupSwarm(o.seed, o.swarm); err != nil {
 		return nil, err
 	}
 	g := shape("pollen", pollen)
@@ -185,12 +192,28 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	eye = center.Add(eye.Sub(center).Mul(1 - .17*sideView))
 	eye[1] -= .32 * sideView
 	focus = focus.Add(v3{-.19, -.16, .29}.Mul(sideView))
+	if f.swarming {
+		eye = center.Add(yaw(f.camera).Mul4x1(v4{.36, .34, 3.58, 0}).Vec3())
+		focus = center.Add(v3{0, .86, -.35})
+	}
 	if v.overhead {
 		eye = center.Add(v3{.36, 4.8, 2.71})
 		focus = center.Add(v3{0, 0, -.46})
 	}
+	fov := float32(.97)
+	watch := v.flockCamera && !v.overhead
+	if watch {
+		// Track the overall turn with a slow pan, keeping the peaks in shot.
+		eye = center.Add(v3{6 * sin(.21*t), -3, 10})
+		focus = center.Add(v3{6 * sin(.57*t+.84), 34 + 1.6*sin(.89*t), -111})
+		fov = .95 + .022*cos(.46*t)
+	}
 	view := mgl32.LookAtV(eye, focus, v3{-.09 * f.bank, 1, 0})
-	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, Lens: v.flightLens(f, h, -view.Mul4x1(center.Vec4(1))[2]), View: view, Proj: gfx.PerspectiveReverseZ(.97, float32(w)/float32(h), .053)})
+	distance := -view.Mul4x1(center.Vec4(1))[2]
+	if watch {
+		distance = focus.Sub(eye).Len()
+	}
+	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, Lens: v.flightLens(f, h, distance), View: view, Proj: gfx.PerspectiveReverseZ(fov, float32(w)/float32(h), .053)})
 	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .068}
 	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: sunDirection, Shadows: !v.noShadows, ShadowDistance: 96}
 	if v.coastal {
@@ -224,6 +247,18 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 			weather.Fog.SunShafts = v3{4.9, 2.98, 1.28}
 			weather.Fog.Steps = 24
 		}
+	}
+	if v.flockCamera && !v.midday {
+		p.Sun.Direction = v3{-.47, -.176, 1}
+		p.Sun.Color = v3{1.04, .58, .32}
+		p.Sun.Ambient = .11
+		weather.Sky.Zenith = v3{.056, .092, .205}
+		weather.Sky.Horizon = v3{.98, .395, .19}
+		weather.Fog.Color = v3{.26, .16, .18}
+		weather.Fog.SunShafts = weather.Fog.SunShafts.Mul(.38)
+		weather.Clouds.Coverage = .24
+		weather.Daylight.Haze = .00048
+		weather.Daylight.SunRadius = .025
 	}
 	if v.noRays || v.noShadows {
 		weather.Fog.SunShafts = v3{}
@@ -267,7 +302,13 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	if err := v.landscape(p, d); err != nil {
 		return err
 	}
-	v.flock(p, f, height)
+	if !watch {
+		v.flock(p, f, height)
+	}
+	v.swarm.appendTo(p, t, center)
+	if watch {
+		return v.err
+	}
 	bank := -.63*f.bank + .23*sin(t*1.24+.86)
 	pose := at(center).Mul4(yaw(heading)).Mul4(pitch(.06 + slope*.55 + f.climb*.21)).Mul4(roll(bank))
 	energy := .055 + .6*clamp(1.2*sin(t*2.17+.04)+.1+f.climb*.63, 0, 1)
