@@ -65,6 +65,7 @@ type tile struct {
 	used uint64
 }
 type atlas struct {
+	yieldAt  time.Time
 	measured bool
 	ctx      context.Context
 	route    route

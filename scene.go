@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core/contracts/gfx"
@@ -61,6 +62,9 @@ func config() render.Config {
 }
 func (o options) rendererConfig() render.Config {
 	cfg := config()
+	// This scene uses shadow maps and screen-space AO. On WebAssembly,
+	// even a background BVH build would run on the frame thread.
+	cfg.DisableRayTracing = runtime.GOOS == "js"
 	cfg.GPUShadowCulling = o.swarm > 0
 	cfg.Upscaler = render.Upscaler(o.upscale)
 	if o.lowLatency {
