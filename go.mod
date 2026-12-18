@@ -14,7 +14,7 @@ require (
 	github.com/gogpu/gpucontext v0.32.3 // indirect
 	github.com/gogpu/gputypes v0.9.3 // indirect
 	github.com/trogonengine/goffi v0.6.9-0.20261216030932-c763cf27edd2 // indirect
-	github.com/trogonengine/gpu v0.0.0-20261218220144-205f69a50708 // indirect
+	github.com/trogonengine/gpu v0.0.0-20261218222022-0c5d55f344ff // indirect
 	github.com/trogonengine/platform v0.56.1-0.20261218140541-f6dbc2cb28a3 // indirect
 	github.com/trogonengine/shader v0.22.9-0.20261216184844-826964a28c62 // indirect
 	golang.org/x/sys v0.47.0 // indirect

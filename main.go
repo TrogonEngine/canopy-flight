@@ -263,6 +263,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyB) {
+			g.v.cameraCut = true
 			g.v.overhead = !g.v.overhead
 		}
 		if press(platform.KeyH) {
@@ -290,6 +291,7 @@ func (g *game) Build(app *core.App) error {
 			g.f.paused = !g.f.paused
 		}
 		if press(platform.KeyC) {
+			g.v.cameraCut = g.v.cameraCut || g.v.overhead
 			g.v.overhead = false
 			switch g.f.angle {
 			case 0:
@@ -301,6 +303,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyR) {
+			g.v.cameraCut = true
 			g.v.overhead = false
 			g.f.side = 0
 			g.f.manual = false
