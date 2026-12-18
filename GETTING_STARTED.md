@@ -50,7 +50,7 @@ Build the same flight as WebAssembly with Go 1.27.1. Run these commands from the
 python3 -m http.server 8080 --bind 127.0.0.1 --directory web
 ```
 
-Open [localhost:8080](http://localhost:8080) in a WebGPU browser with hardware acceleration. The first load transfers about 39 MiB. The browser uses the fast preset and bundled terrain. Press **C** to switch cameras. Use the desktop version for save files and PNG exports.
+Open [localhost:8080](http://localhost:8080) in a WebGPU browser with hardware acceleration. The first load transfers about 39 MiB. The browser starts in Fast mode with bundled terrain. Select [TAA + FSR 1](http://localhost:8080/?quality=temporal) for temporal filtering and sharper edges. Changing presets restarts the flight. Press **C** to switch cameras. Use the desktop version for save files and PNG exports.
 
 Tested in Chromium with hardware Vulkan. Headless software rendering produced a blank canvas. If WebGPU is unavailable, [watch the native flight](media/temporal.mp4).
 
