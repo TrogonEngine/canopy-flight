@@ -16,8 +16,8 @@ github.com/trogonengine/gpu v0.0.0-20261218230641-2b5c7cff4f2e h1:GShhl0ZVdnKZH1
 github.com/trogonengine/gpu v0.0.0-20261218230641-2b5c7cff4f2e/go.mod h1:KesiOS829TPKEqVqA7vIRImx++uAsx9qNzHeHoTE5OA=
 github.com/trogonengine/platform v0.56.1-0.20261218224317-8545f898ce30 h1:cbEdJHVvKMrki6jx/+hcPU8dyug9PvBUbGrPHgCysh0=
 github.com/trogonengine/platform v0.56.1-0.20261218224317-8545f898ce30/go.mod h1:/sy+o2XnezusJ5whgIGhaW+6FJmDUlNoFjbuXRhRglo=
-github.com/trogonengine/render v0.1.0-alpha.8.0.20261218230721-6b8d94f529e3 h1:NnWsrZM+pTxpbCHzjL1E2fn4XiR9r1ApjwZoDWgT+tY=
-github.com/trogonengine/render v0.1.0-alpha.8.0.20261218230721-6b8d94f529e3/go.mod h1:e1fns2utxRG1dhKan/zd6wAojO6XvCc7vh41NPVQamo=
+github.com/trogonengine/render v0.1.0-alpha.8.0.20261218232512-7da4399533ad h1:FjriqEMxtstrXK1oqGWSS1fRwgzzkT9LdR6QlhxJqDI=
+github.com/trogonengine/render v0.1.0-alpha.8.0.20261218232512-7da4399533ad/go.mod h1:e1fns2utxRG1dhKan/zd6wAojO6XvCc7vh41NPVQamo=
 github.com/trogonengine/shader v0.22.9-0.20261216184844-826964a28c62 h1:N32/oibhIy4fP/wa+qggpGzbQI0Un19OkDcfGrfotx0=
 github.com/trogonengine/shader v0.22.9-0.20261216184844-826964a28c62/go.mod h1:tR5IY0cqL53eEB949soepbo3reE009/Xd/W7OEhY2cY=
 golang.org/x/sys v0.47.0 h1:o7XGOvZQCADBQQ4Y7VNq2dRWQR7JmOUW8Kxx4ZsNgWs=
