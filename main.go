@@ -219,7 +219,22 @@ func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) 
 	f.camera = mix(f.camera, f.angle, min(dt*4, 1))
 }
 
+type controls struct {
+	turn, climb float32
+	boost       bool
+}
+
+// Sample the fractional tick with the same controls and terrain bound as
+// the fixed simulation. Only the presentation copy advances between ticks.
+func (f flight) sample(dt float32, c controls, limit float64) flight {
+	if dt > 0 {
+		f.advance(dt, c.turn, c.climb, c.boost, limit)
+	}
+	return f
+}
+
 type game struct {
+	input controls
 	core.BasePlugin
 	o   options
 	f   flight
@@ -329,7 +344,8 @@ func (g *game) Build(app *core.App) error {
 		if held(platform.KeyS) || held(platform.KeyDown) {
 			climb--
 		}
-		g.f.advance(1/float32(max(1, ctx.Time().TickRate)), turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift), g.v.stream.limit())
+		g.input = controls{turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift)}
+		g.f = g.f.sample(1/float32(max(1, ctx.Time().TickRate)), g.input, g.v.stream.limit())
 	}}); err != nil {
 		return err
 	}
@@ -343,8 +359,13 @@ func (g *game) Build(app *core.App) error {
 		if w <= 0 || h <= 0 {
 			return
 		}
-		if g.err = g.v.stream.load(g.v, g.f.distance, false); g.err == nil {
-			g.err = g.v.frame(pk.Back(), g.f, uint32(w), uint32(h), gfx.TargetSurface)
+		pose := g.f
+		if runtime.GOOS == "js" {
+			tm := ctx.Time()
+			pose = pose.sample(tm.Alpha/float32(max(1, tm.TickRate)), g.input, g.v.stream.limit())
+		}
+		if g.err = g.v.stream.load(g.v, pose.distance, false); g.err == nil {
+			g.err = g.v.frame(pk.Back(), pose, uint32(w), uint32(h), gfx.TargetSurface)
 		}
 		if g.err != nil {
 			app.RequestQuit()

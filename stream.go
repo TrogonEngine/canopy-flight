@@ -30,14 +30,20 @@ func (b *shelf) bed(x, z float32) float32 {
 // Anchor every sample to a route lattice. Overlapping horizon windows
 // generate identical crowns, even when a saved flight starts mid-window.
 func (a *atlas) distantForest(g *grove, seed uint64, plants nursery) ([]gfx.Instance, error) {
-	out := make([]gfx.Instance, 0, 14000)
-	for row := -standRear/8 - 1; row*8 <= standRange+8*strip+4; row++ {
+	const first, last = -standRear/8 - 1, (standRange + 8*strip + 4) / 8
+	const halfWidth = 64
+	const capacity = (last - first + 1) * (2*halfWidth + 1)
+	out := g.stands
+	if cap(out) < capacity || len(out) != 0 {
+		out = make([]gfx.Instance, 0, capacity)
+	}
+	for row := first; row <= last; row++ {
 		if err := a.yieldTerrain(); err != nil {
 			return nil, err
 		}
 		key := g.number*4 + int64(row)
 		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
-		for col := -64; col <= 64; col++ {
+		for col := -halfWidth; col <= halfWidth; col++ {
 			x := float32(col*8) + r.between(-3.5, 3.5)
 			// Keep the same fractional position when the window shifts.
 			jitter := float32(r.IntN(7169)-3584) / 1024
@@ -158,7 +164,16 @@ func (a *atlas) generate(n int64, l valley, plants nursery, withHorizon bool) (*
 	return g, nil
 }
 
+// A ridge grid has fixed topology. Only its vertex data and trees change.
+// Return at most one complete set to the producer without waiting on it.
+type ridgeStorage struct {
+	mesh  *geometry
+	trees []gfx.Instance
+}
+
 type region struct {
+	recycle chan<- ridgeStorage
+	storage ridgeStorage
 	*grove
 	groundID, horizonID gfx.MeshID
 	cell                *render.StaticCell
@@ -173,6 +188,7 @@ const standRange = 718
 const standRear = 480
 
 type stream struct {
+	recycled    chan ridgeStorage
 	stands      []*render.StaticBatch
 	shelf       *shelf
 	hasSea      bool
@@ -200,6 +216,8 @@ func (a *atlas) yieldTerrain() error {
 func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel, s.done, s.queue = cancel, make(chan struct{}), make(chan *grove, 4)
+	s.recycled = make(chan ridgeStorage, 1)
+	a.recycled = s.recycled
 	a.ctx = ctx
 	go func() {
 		defer close(s.done)
@@ -270,6 +288,10 @@ receive:
 		reg := region{grove: g, groundID: v.upload(g.ground)}
 		if g.horizon != nil {
 			reg.horizonID = v.upload(g.horizon)
+			if g.shelf == nil {
+				reg.storage = ridgeStorage{mesh: g.horizon, trees: g.stands[:0]}
+				reg.recycle = s.recycled
+			}
 		}
 		if v.err != nil {
 			return v.err
@@ -359,6 +381,13 @@ func (g *region) prepareStands(r *render.Renderer, n int) error {
 	g.stands = g.stands[n:]
 	if len(g.stands) == 0 {
 		g.stands = nil
+		// CreateMesh has consumed the grid and NewStaticBatch has now
+		// copied the final tree. The producer can safely overwrite both.
+		select {
+		case g.recycle <- g.storage:
+		default:
+		}
+		g.storage, g.recycle = ridgeStorage{}, nil
 	}
 	return nil
 }
