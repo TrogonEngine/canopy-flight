@@ -11,6 +11,18 @@ import (
 	"github.com/trogonengine/render/null"
 )
 
+func TestLongFlightClock(t *testing.T) {
+	const start = 1 << 20
+	f := initial(options{seconds: start})
+	f.advance(1.0/30, 0, 0, false, 100)
+	if math.Abs(f.clock-start-1.0/30) > 1e-8 || f.distance <= 0 {
+		t.Fatalf("clock %v and distance %v must both advance", f.clock, f.distance)
+	}
+	if cruise(f.clock, false) != cruise(math.Mod(f.clock, 23), false) {
+		t.Fatal("lost cruise phase precision")
+	}
+}
+
 func TestGreatCircle(t *testing.T) {
 	r := course(0, 179.999, 90)
 	lat, lon := r.location(1000, 0)
@@ -342,7 +354,7 @@ func TestProfileShoreline(t *testing.T) {
 	f := initial(o)
 	for _, distance := range []float64{15.9, 16.275, 18.525, 31.99, 32, 32.01, 255.99, 256, 256.01} {
 		f.distance = distance
-		f.clock = float32(distance / 9)
+		f.clock = float64(distance) / 9
 		if err := s.load(v, distance, true); err != nil {
 			t.Fatal(err)
 		}
@@ -373,5 +385,44 @@ func TestProfileShoreline(t *testing.T) {
 				t.Fatalf("surf and terrain disagree at %.3f m", at)
 			}
 		}
+	}
+}
+
+func TestIncrementalForest(t *testing.T) {
+	dev := null.New(null.Config{})
+	defer dev.Close()
+	r, err := render.New(dev, config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	o := options{lat: startLat, lon: startLon, bearing: 8, seed: 17, offline: true}
+	v, err := newView(r, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.stream.close()
+	s := &v.stream
+	if err := s.load(v, strip, true); err != nil {
+		t.Fatal(err)
+	}
+	next := &s.active[len(s.active)-1]
+	n := len(next.stands)
+	if n <= 512 || next.number != 8 {
+		t.Fatal("expected the next wooded horizon")
+	}
+	for len(next.stands) > 0 {
+		if err := next.prepareStands(r, min(512, len(next.stands))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.horizonBase != 0 || len(s.stands) != 1 {
+		t.Fatal("prefetch replaced the visible horizon")
+	}
+	if err := s.load(v, 8*strip, true); err != nil {
+		t.Fatal(err)
+	}
+	if s.horizonBase != 8 || len(s.stands) != (n+511)/512 {
+		t.Fatal("lost forest chunks during the horizon swap")
 	}
 }

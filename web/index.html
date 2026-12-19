@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Canopy Flight</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; background: #081815; color: #edf5ee; font: 1rem/1.5 system-ui,sans-serif; }
+  main { width: min(100%, 960px); margin: auto; }
+  header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  h1, p, nav { padding: 0 1rem; }
+  nav { display: flex; gap: 1rem; }
+  a { color: #bad4c9; text-underline-offset: .25em; }
+  a[aria-current] { color: #ffcc70; text-decoration: none; }
+  h1 { font-size: 1.4rem; }
+  canvas { display: block; width: 100% !important; height: auto !important; background: #04110e; }
+  canvas:focus { outline: none; }
+  canvas:focus-visible { outline: 2px solid #ffcc70; }
+  p { color: #bad4c9; }
+</style>
+<main>
+  <header>
+    <h1>Canopy Flight</h1>
+    <nav aria-label="Graphics preset, changing restarts the flight">
+      <a href="?quality=fast">Fast</a>
+      <a href="?quality=temporal">TAA + FSR 1</a>
+    </nav>
+  </header>
+  <canvas width="800" height="450" tabindex="0" aria-label="Canopy Flight, keyboard controls below"></canvas>
+  <p role="status">Loading the forest and flock…</p>
+</main>
+<script src="wasm_exec.js"></script>
+<script>
+  const canvas = document.querySelector('canvas');
+  const message = document.querySelector('[role=status]');
+  async function fly() {
+    if (!navigator.gpu) throw Error('Open this page over HTTPS or localhost in a browser with WebGPU enabled.');
+    const go = new Go();
+    const temporal = new URLSearchParams(location.search).get('quality') === 'temporal';
+    const preset = temporal ? ['-aa', 'taa', '-upscale', 'fsr1'] : ['-fast'];
+    document.querySelectorAll('nav a')[temporal ? 1 : 0].setAttribute('aria-current', 'page');
+    go.argv = ['canopy-flight', '-offline', ...preset, '-width', '800', '-height', '450'];
+    go.exit = code => {
+      message.textContent = code ? 'Unable to start the flight. Check WebGPU support and the browser console.' : 'Flight ended. Reload to fly again.';
+    };
+    const response = await fetch('canopy.wasm');
+    if (!response.ok) throw Error('Missing canopy.wasm. Run web/build.sh and reload.');
+    const {instance} = await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
+    message.textContent = 'Preparing the first frame…';
+    window.addEventListener('canopy-ready', () => {
+      canvas.focus();
+      message.textContent = 'WASD to steer · Space to boost · C for camera · P to pause · R to reset';
+    }, { once: true });
+    canvas.addEventListener('keydown', event => {
+      if (event.code === 'Space' || event.code.startsWith('Arrow')) event.preventDefault();
+    });
+    await go.run(instance);
+  }
+  fly().catch(err => { message.textContent = err.message; });
+</script>
+</html>

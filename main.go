@@ -21,7 +21,10 @@ import (
 )
 
 type options struct {
-	aa                                   string
+	flockCamera                          bool
+	swarm                                int
+	interpolate, lowLatency              bool
+	aa, upscale                          string
 	noAirFilter                          bool
 	supersample, noCoverage, noSampleAir bool
 	overhead, midday, profile            bool
@@ -40,7 +43,7 @@ type options struct {
 	individualTrees, noImportedTrees     bool
 	cache                                string
 	saved                                *checkpoint
-	png, dir                             string
+	png, dir, video                      string
 	duration                             time.Duration
 }
 
@@ -69,6 +72,9 @@ func main() {
 	flag.BoolVar(&o.noRays, "no-rays", false, "disable enhanced volumetric sun shafts")
 	flag.BoolVar(&o.fullAir, "full-atmosphere", false, "trace the atmosphere at full output resolution")
 	flag.BoolVar(&o.supersample, "supersample", false, "shade a 2x2 grid per pixel for high quality captures (expensive)")
+	flag.BoolVar(&o.lowLatency, "low-latency", false, "limit the renderer to one outstanding GPU frame")
+	flag.BoolVar(&o.interpolate, "interpolate", false, "insert GPU midpoint images in temporal AA sequences (2N-1 PNGs)")
+	flag.StringVar(&o.upscale, "upscale", "", "scene reconstruction (bilinear or fsr1 at 75% resolution)")
 	flag.StringVar(&o.aa, "aa", "", "scene anti-aliasing (taa4x, taa, quality, spatial, msaa4x, fxaa, auto, off). Defaults to taa4x, fxaa with -fast, off with -supersample")
 	flag.BoolVar(&o.noAirFilter, "no-air-filter", false, "disable depth-aware spatial and temporal filtering of reduced atmosphere")
 	flag.BoolVar(&o.noSampleAir, "no-sample-air", false, "use one atmosphere depth per pixel at MSAA edges")
@@ -82,9 +88,12 @@ func main() {
 	flag.StringVar(&o.cache, "cache", cacheDir(), "terrain cache directory, empty to disable")
 	flag.BoolVar(&o.resume, "resume", false, "continue the flight saved with K")
 	flag.BoolVar(&o.autosave, "autosave", false, "save the last position on normal exit")
+	flag.BoolVar(&o.flockCamera, "flock-camera", false, "watch the murmuration from a wide sunset camera")
+	flag.IntVar(&o.swarm, "murmuration", 0, "additional GPU-animated birds in the sky (0 to 1000000)")
 	flag.IntVar(&o.birds, "birds", 135, "number of other birds")
 	flag.IntVar(&o.w, "width", 1280, "width")
 	flag.IntVar(&o.h, "height", 720, "height")
+	flag.StringVar(&o.video, "video", "", "save an MP4 using FFmpeg")
 	flag.StringVar(&o.png, "png", "", "save a single frame")
 	flag.StringVar(&o.dir, "output", "", "directory for a PNG sequence")
 	flag.IntVar(&o.frames, "frames", 120, "frames in sequence")
@@ -97,8 +106,22 @@ func main() {
 	}
 }
 func run(o options) error {
+	if o.video != "" {
+		if o.png != "" || o.dir != "" {
+			return fmt.Errorf("choose one of -video, -png or -output")
+		}
+		if o.w%2 != 0 || o.h%2 != 0 {
+			return fmt.Errorf("-video needs an even width and height")
+		}
+	}
 	if o.fast && o.supersample {
 		return fmt.Errorf("choose either -fast or -supersample")
+	}
+	if o.interpolate {
+		mode := o.rendererConfig().AntiAliasing
+		if o.dir == "" || (mode != render.AATemporal && mode != render.AATemporal4x) {
+			return fmt.Errorf("-interpolate requires -output and -aa taa or taa4x")
+		}
 	}
 	if o.coast {
 		o.lat, o.lon, o.bearing = coastLat, coastLon, coastHeading
@@ -108,14 +131,20 @@ func run(o options) error {
 			return err
 		}
 	}
+	if o.flockCamera && o.swarm == 0 {
+		return fmt.Errorf("-flock-camera requires -murmuration with a positive bird count")
+	}
+	if o.swarm < 0 || o.swarm > maxMurmuration {
+		return fmt.Errorf("-murmuration must be between 0 and %d", maxMurmuration)
+	}
 	if !(math.Abs(o.lat) <= 85 && math.Abs(o.lon) <= 180 && math.Abs(o.bearing) < 1e6 && math.Abs(o.start) < 1e10 && o.seconds >= 0 && o.seconds < 1e7) || o.birds < 0 || o.birds > 10000 || o.w <= 0 || o.h <= 0 || o.w > 8192 || o.h > 8192 || o.frames <= 0 || o.fps <= 0 || o.fps > 240 {
 		return fmt.Errorf("invalid route, population or output size")
 	}
 	o.start += o.seconds * 9
-	if o.png != "" || o.dir != "" {
+	if o.png != "" || o.dir != "" || o.video != "" {
 		return capture(o)
 	}
-	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60})
+	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60, PreferCanvasFormat: true})
 	rp := render.NewPlugin(o.rendererConfig())
 	g := &game{o: o, f: initial(o)}
 	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
@@ -139,24 +168,30 @@ func run(o options) error {
 }
 
 type flight struct {
-	distance                                            float64
-	clock, alt, side, bank, climb, speed, camera, angle float32
-	paused, manual                                      bool
+	distance                                     float64
+	clock                                        float64
+	alt, side, bank, climb, speed, camera, angle float32
+	swarming, paused, manual                     bool
 }
 
 func initial(o options) flight {
 	if c := o.saved; c != nil {
-		return flight{distance: c.Distance, clock: c.Clock, alt: c.Alt, side: c.Side, camera: c.Camera, speed: c.Speed, bank: c.Bank, climb: c.Climb, angle: c.Angle, manual: c.Manual}
+		return flight{swarming: o.swarm > 0, distance: c.Distance, clock: c.Clock, alt: c.Alt, side: c.Side, camera: c.Camera, speed: c.Speed, bank: c.Bank, climb: c.Climb, angle: c.Angle, manual: c.Manual}
 	}
 	var angle float32
 	if o.profile {
 		angle = 1.04
 	}
-	return flight{camera: angle, angle: angle, distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds)), speed: 9}
+	return flight{swarming: o.swarm > 0, camera: angle, angle: angle, distance: o.start, clock: o.seconds, alt: cruise(o.seconds, o.swarm > 0), speed: 9}
 }
 
 // A slow climb opens a view of the ridges before descending under the canopy.
-func cruise(t float32) float32 {
+func cruise(seconds float64, swarming bool) float32 {
+	if swarming {
+		return 46
+	}
+
+	t := float32(math.Mod(seconds, 23))
 	u := clamp((sin(t*tau/23-1.45)+.34)/1.27, 0, 1)
 	return 13.5 + 22*u*u*(3-2*u)
 }
@@ -169,7 +204,7 @@ func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) 
 		target = 18
 	}
 	f.speed = mix(f.speed, target, min(dt*3, 1))
-	f.clock += dt
+	f.clock += float64(dt)
 	f.distance = min(limit, f.distance+float64(dt*f.speed))
 	f.bank = mix(f.bank, turn, min(dt*4, 1))
 	f.climb = mix(f.climb, vertical, min(dt*4, 1))
@@ -180,12 +215,28 @@ func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) 
 	if f.manual {
 		f.alt = clamp(f.alt+dt*f.climb*6, 5, 62)
 	} else {
-		f.alt = mix(f.alt, cruise(f.clock), min(dt*3, 1))
+		targetAlt := cruise(f.clock, f.swarming)
+		f.alt = mix(f.alt, targetAlt, min(dt*3, 1))
 	}
 	f.camera = mix(f.camera, f.angle, min(dt*4, 1))
 }
 
+type controls struct {
+	turn, climb float32
+	boost       bool
+}
+
+// Sample the fractional tick with the same controls and terrain bound as
+// the fixed simulation. Only the presentation copy advances between ticks.
+func (f flight) sample(dt float32, c controls, limit float64) flight {
+	if dt > 0 {
+		f.advance(dt, c.turn, c.climb, c.boost, limit)
+	}
+	return f
+}
+
 type game struct {
+	input controls
 	core.BasePlugin
 	o   options
 	f   flight
@@ -205,6 +256,13 @@ func (g *game) Init(app *core.App) error {
 		}
 	}
 	g.v, g.err = newView(r, g.o)
+	if g.err == nil {
+		g.err = g.prepareBrowser(r)
+		if g.err != nil {
+			g.v.stream.close()
+			g.v = nil
+		}
+	}
 	return g.err
 }
 func (g *game) Shutdown(*core.App) error {
@@ -229,6 +287,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyB) {
+			g.v.cameraCut = true
 			g.v.overhead = !g.v.overhead
 		}
 		if press(platform.KeyH) {
@@ -256,6 +315,7 @@ func (g *game) Build(app *core.App) error {
 			g.f.paused = !g.f.paused
 		}
 		if press(platform.KeyC) {
+			g.v.cameraCut = g.v.cameraCut || g.v.overhead
 			g.v.overhead = false
 			switch g.f.angle {
 			case 0:
@@ -267,6 +327,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyR) {
+			g.v.cameraCut = true
 			g.v.overhead = false
 			g.f.side = 0
 			g.f.manual = false
@@ -285,7 +346,8 @@ func (g *game) Build(app *core.App) error {
 		if held(platform.KeyS) || held(platform.KeyDown) {
 			climb--
 		}
-		g.f.advance(1/float32(max(1, ctx.Time().TickRate)), turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift), g.v.stream.limit())
+		g.input = controls{turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift)}
+		g.f = g.f.sample(1/float32(max(1, ctx.Time().TickRate)), g.input, g.v.stream.limit())
 	}}); err != nil {
 		return err
 	}
@@ -299,15 +361,20 @@ func (g *game) Build(app *core.App) error {
 		if w <= 0 || h <= 0 {
 			return
 		}
-		if g.err = g.v.stream.load(g.v, g.f.distance, false); g.err == nil {
-			g.err = g.v.frame(pk.Back(), g.f, uint32(w), uint32(h), gfx.TargetSurface)
+		pose := g.f
+		if runtime.GOOS == "js" {
+			tm := ctx.Time()
+			pose = pose.sample(tm.Alpha/float32(max(1, tm.TickRate)), g.input, g.v.stream.limit())
+		}
+		if g.err = g.v.stream.load(g.v, pose.distance, false); g.err == nil {
+			g.err = g.v.frame(pk.Back(), pose, uint32(w), uint32(h), gfx.TargetSurface)
 		}
 		if g.err != nil {
 			app.RequestQuit()
 		}
 	}})
 }
-func capture(o options) error {
+func capture(o options) (result error) {
 	dev, err := wgpu.Open(wgpu.Config{Backend: gfx.Backend(os.Getenv("GOD3_GFX_BACKEND"))})
 	if err != nil {
 		return err
@@ -330,11 +397,28 @@ func capture(o options) error {
 	f := initial(o)
 	img := image.NewNRGBA(image.Rect(0, 0, o.w, o.h))
 	count := 1
+	var video *videoWriter
+	if o.video != "" {
+		video, err = startVideo(o)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := video.close(); result == nil {
+				result = err
+			}
+		}()
+		count = o.frames
+	}
 	if o.dir != "" {
 		if err := os.MkdirAll(o.dir, 0755); err != nil {
 			return err
 		}
 		count = o.frames
+	}
+	var mid *image.NRGBA
+	if o.interpolate {
+		mid = image.NewNRGBA(img.Bounds())
 	}
 	for i := range count {
 		p.Reset()
@@ -364,23 +448,44 @@ func capture(o options) error {
 		}
 		path := o.png
 		if o.dir != "" {
-			path = filepath.Join(o.dir, fmt.Sprintf("%05d.png", i))
+			index := i
+			if o.interpolate {
+				index = 2 * i
+				if i > 0 {
+					id, ok, err := r.InterpolateView(0)
+					if err != nil {
+						return err
+					}
+					if ok {
+						if err := gfx.ReadPixelsRegion(dev, id, gfx.FormatRGBA8Unorm, uint32(o.w), uint32(o.h), mid.Pix); err != nil {
+							return err
+						}
+					} else {
+						// Hold a real frame across cuts or a pipeline warm-up.
+						copy(mid.Pix, img.Pix)
+					}
+					if err := savePNG(filepath.Join(o.dir, fmt.Sprintf("%05d.png", index-1)), mid); err != nil {
+						return err
+					}
+				}
+			}
+			path = filepath.Join(o.dir, fmt.Sprintf("%05d.png", index))
 		}
-		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-		if err != nil {
+		if video != nil {
+			path = o.video
+			if _, err := video.input.Write(img.Pix); err != nil {
+				return fmt.Errorf("writing video frame %d: %w", i, err)
+			}
+		} else if err := savePNG(path, img); err != nil {
 			return err
-		}
-		err = png.Encode(file, img)
-		ce := file.Close()
-		if err != nil {
-			return err
-		}
-		if ce != nil {
-			return ce
 		}
 		if i == 0 || i == count-1 {
 			lat, lon := course(o.lat, o.lon, o.bearing).location(f.distance, float64(v.l.path(f.distance)+f.side))
-			fmt.Printf("%.6f, %.6f | %.1f m terrain | %d instances | %d birds | %s\n", lat, lon, v.stream.ground(v.l.path(f.distance)+f.side, f.distance), len(p.Instances), o.birds+1, path)
+			population := o.birds + o.swarm + 1
+			if v.flockCamera && !v.overhead {
+				population = o.swarm
+			}
+			fmt.Printf("%.6f, %.6f | %.1f m terrain | %d instances | %d birds | %s\n", lat, lon, v.stream.ground(v.l.path(f.distance)+f.side, f.distance), len(p.Instances), population, path)
 		}
 		if i+1 < count {
 			f.advance(1/float32(o.fps), 0, 0, false, v.stream.limit())
@@ -390,4 +495,17 @@ func capture(o options) error {
 		return saveFlight(o, f)
 	}
 	return nil
+}
+
+func savePNG(path string, img image.Image) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return err
+	}
+	err = png.Encode(file, img)
+	ce := file.Close()
+	if err != nil {
+		return err
+	}
+	return ce
 }

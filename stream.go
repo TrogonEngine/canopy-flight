@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/trogonengine/core/contracts/gfx"
@@ -29,11 +30,20 @@ func (b *shelf) bed(x, z float32) float32 {
 // Anchor every sample to a route lattice. Overlapping horizon windows
 // generate identical crowns, even when a saved flight starts mid-window.
 func (a *atlas) distantForest(g *grove, seed uint64, plants nursery) ([]gfx.Instance, error) {
-	out := make([]gfx.Instance, 0, 14000)
-	for row := -standRear/8 - 1; row*8 <= standRange+8*strip+4; row++ {
+	const first, last = -standRear/8 - 1, (standRange + 8*strip + 4) / 8
+	const halfWidth = 64
+	const capacity = (last - first + 1) * (2*halfWidth + 1)
+	out := g.stands
+	if cap(out) < capacity || len(out) != 0 {
+		out = make([]gfx.Instance, 0, capacity)
+	}
+	for row := first; row <= last; row++ {
+		if err := a.yieldTerrain(); err != nil {
+			return nil, err
+		}
 		key := g.number*4 + int64(row)
 		r := rng(seed + uint64(key)*0x9e3779b97f4a7c15)
-		for col := -64; col <= 64; col++ {
+		for col := -halfWidth; col <= halfWidth; col++ {
 			x := float32(col*8) + r.between(-3.5, 3.5)
 			// Keep the same fractional position when the window shifts.
 			jitter := float32(r.IntN(7169)-3584) / 1024
@@ -154,10 +164,21 @@ func (a *atlas) generate(n int64, l valley, plants nursery, withHorizon bool) (*
 	return g, nil
 }
 
+// A ridge grid has fixed topology. Only its vertex data and trees change.
+// Return at most one complete set to the producer without waiting on it.
+type ridgeStorage struct {
+	mesh  *geometry
+	trees []gfx.Instance
+}
+
 type region struct {
+	upload  *render.MeshUpload
+	recycle chan<- ridgeStorage
+	storage ridgeStorage
 	*grove
 	groundID, horizonID gfx.MeshID
 	cell                *render.StaticCell
+	batches             []*render.StaticBatch
 }
 
 // The side cameras can look back across the corridor. Both ends of
@@ -168,7 +189,8 @@ const standRange = 718
 const standRear = 480
 
 type stream struct {
-	stands      *render.StaticBatch
+	recycled    chan ridgeStorage
+	stands      []*render.StaticBatch
 	shelf       *shelf
 	hasSea      bool
 	cancel      context.CancelFunc
@@ -181,9 +203,22 @@ type stream struct {
 	horizonBase int64
 }
 
+// yieldTerrain lets the browser present and process input between small
+// batches of prefetched terrain rows. Gosched alone cannot return to JS.
+func (a *atlas) yieldTerrain() error {
+	if runtime.GOOS == "js" && !a.yieldAt.IsZero() && time.Now().After(a.yieldAt) {
+		time.Sleep(time.Millisecond)
+		a.yieldAt = time.Now().Add(2 * time.Millisecond)
+		return a.ctx.Err()
+	}
+	return nil
+}
+
 func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.cancel, s.done, s.queue = cancel, make(chan struct{}), make(chan *grove, 4)
+	s.recycled = make(chan ridgeStorage, 1)
+	a.recycled = s.recycled
 	a.ctx = ctx
 	go func() {
 		defer close(s.done)
@@ -194,6 +229,9 @@ func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 				return
 			}
 			horizon := i == window.Current || i > window.Current && i%8 == 0
+			if runtime.GOOS == "js" && i > window.Last {
+				a.yieldAt = time.Now().Add(2 * time.Millisecond)
+			}
 			chunk, err := a.generate(i, l, n, horizon)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -220,10 +258,49 @@ func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 		}
 	}()
 }
-func (s *stream) close() { s.cancel(); <-s.done }
+func (s *stream) close() {
+	s.cancel()
+	<-s.done
+	for i := range s.active {
+		if u := s.active[i].upload; u != nil {
+			u.Cancel()
+		}
+	}
+}
+
+// A prefetched ridge has seven strips of lead time. Validate it on a
+// separate frame, then transfer a bounded amount per frame. If the camera
+// catches up, finish before switching the visible ridge and its forest.
+func (g *region) stepHorizon(r *render.Renderer, urgent bool) error {
+	if g.upload == nil {
+		u, err := r.BeginMeshUpload(&g.horizon.MeshData)
+		if err != nil {
+			return err
+		}
+		g.upload = u
+		g.horizon = nil
+		if !urgent {
+			return nil
+		}
+	}
+	budget := 512 << 10
+	if urgent {
+		budget = math.MaxInt
+	}
+	id, err := g.upload.Step(budget)
+	if err != nil {
+		return err
+	}
+	if id != 0 {
+		g.horizonID = id
+		g.upload = nil
+	}
+	return nil
+}
 
 func (s *stream) load(v *view, d float64, wait bool) error {
 	window := terrainWindow.At(d)
+	loaded := false
 receive:
 	for len(s.active) == 0 || s.active[len(s.active)-1].number < window.Last {
 		var g *grove
@@ -250,7 +327,14 @@ receive:
 		}
 		reg := region{grove: g, groundID: v.upload(g.ground)}
 		if g.horizon != nil {
-			reg.horizonID = v.upload(g.horizon)
+			if g.shelf == nil {
+				reg.storage = ridgeStorage{mesh: g.horizon, trees: g.stands[:0]}
+				reg.recycle = s.recycled
+			}
+			if runtime.GOOS != "js" || wait || g.number <= window.Current {
+				reg.horizonID = v.upload(g.horizon)
+				g.horizon = nil
+			}
 		}
 		if v.err != nil {
 			return v.err
@@ -286,34 +370,83 @@ receive:
 		}
 		reg.cell.ShadowLOD = true
 		reg.cell.PivotLOD = true
-		g.ground, g.horizon, g.near, g.far, g.grouped = nil, nil, nil, nil, nil
+		g.ground, g.near, g.far, g.grouped = nil, nil, nil, nil
+		loaded = true
 		s.active = append(s.active, reg)
 	}
 	for len(s.active) > 0 && s.active[0].number < window.First {
 		if err := v.r.DestroyMesh(s.active[0].groundID); err != nil {
 			return err
 		}
+		if u := s.active[0].upload; u != nil {
+			u.Cancel()
+		}
 		s.active[0] = region{}
 		s.active = s.active[1:]
 	}
 	for i := range s.active {
 		g := &s.active[i]
-		if g.horizonID != 0 && g.number <= window.Current {
-			if s.horizon != 0 {
-				if err := v.r.DestroyMesh(s.horizon); err != nil {
+		if g.horizon != nil || g.upload != nil {
+			urgent := wait || g.number <= window.Current
+			if loaded && !urgent {
+				continue
+			}
+			if err := g.stepHorizon(v.r, urgent); err != nil {
+				return err
+			}
+			if !urgent {
+				continue
+			}
+		}
+		if g.horizonID == 0 {
+			continue
+		}
+		// A horizon can contain over 23,000 trees. Build one spatial
+		// index per frame while the next horizon is still out of sight.
+		// Keep the previous forest active until the whole set is ready.
+		if g.number > window.Current {
+			if runtime.GOOS == "js" && !wait && len(g.stands) > 0 {
+				if err := g.prepareStands(v.r, min(512, len(g.stands))); err != nil {
 					return err
 				}
 			}
-			stands, err := v.r.NewStaticBatch(g.stands)
-			if err != nil {
+			continue
+		}
+		if len(g.stands) > 0 || len(g.batches) == 0 {
+			if err := g.prepareStands(v.r, len(g.stands)); err != nil {
 				return err
 			}
-			s.shelf, s.stands = g.shelf, stands
-			g.stands = nil
-			s.hasSea = g.seascape
-			s.horizon, s.horizonBase = g.horizonID, g.number
-			g.horizonID = 0
 		}
+		if s.horizon != 0 {
+			if err := v.r.DestroyMesh(s.horizon); err != nil {
+				return err
+			}
+		}
+		s.shelf, s.stands = g.shelf, g.batches
+		g.batches = nil
+		s.hasSea = g.seascape
+		s.horizon, s.horizonBase = g.horizonID, g.number
+		g.horizonID = 0
+	}
+	return nil
+}
+
+func (g *region) prepareStands(r *render.Renderer, n int) error {
+	batch, err := r.NewStaticBatch(g.stands[:n])
+	if err != nil {
+		return err
+	}
+	g.batches = append(g.batches, batch)
+	g.stands = g.stands[n:]
+	if len(g.stands) == 0 {
+		g.stands = nil
+		// CreateMesh has consumed the grid and NewStaticBatch has now
+		// copied the final tree. The producer can safely overwrite both.
+		select {
+		case g.recycle <- g.storage:
+		default:
+		}
+		g.storage, g.recycle = ridgeStorage{}, nil
 	}
 	return nil
 }
@@ -337,8 +470,10 @@ func (v *view) landscape(p *gfx.FramePacket, d float64) error {
 		first := len(p.Instances)
 		lo := v3{-500, -math.MaxFloat32, -standRange}
 		hi := v3{500, math.MaxFloat32, standRear}
-		if err := v.r.AppendStaticRange(p, s.stands, v3{0, 0, shift}, lo, hi); err != nil {
-			return err
+		for _, batch := range s.stands {
+			if err := v.r.AppendStaticRange(p, batch, v3{0, 0, shift}, lo, hi); err != nil {
+				return err
+			}
 		}
 		// Only inspect the visible leaves of the spatial index.
 		write := first
@@ -388,6 +523,9 @@ func (a *atlas) coastalHorizon(g *grove, start float64) error {
 	g.shelf = new(shelf)
 	tint := rgb(0xd7b376)
 	for j := -shelfBehind; j < 116; j++ {
+		if err := a.yieldTerrain(); err != nil {
+			return err
+		}
 		z := float64(min(j, 80)*8 + max(0, j-80)*40)
 		var previous v3
 		for i := range line {

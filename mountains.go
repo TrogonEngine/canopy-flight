@@ -41,10 +41,20 @@ func ridgeX(i int) int {
 
 func (a *atlas) mountains(g *grove, start float64) error {
 	const width, rows = ridgeWidth, ridgeRows
-	m := shape("mountain ridges", mountain)
-	m.Vertices = make([]float32, width*rows*12)
-	m.Indices = make([]uint32, 0, (width-1)*(rows-1)*6)
+	var m *geometry
+	select {
+	case storage := <-a.recycled:
+		m, g.stands = storage.mesh, storage.trees
+	default:
+		m = shape("mountain ridges", mountain)
+		m.Vertices = make([]float32, width*rows*12)
+		m.Indices = make([]uint32, 0, (width-1)*(rows-1)*6)
+	}
+	buildIndices := len(m.Indices) == 0
 	for j := range rows {
+		if err := a.yieldTerrain(); err != nil {
+			return err
+		}
 		z := float64((j - ridgeBehind) * ridgeStep)
 		for i := range width {
 			x := float64(ridgeX(i))
@@ -61,7 +71,7 @@ func (a *atlas) mountains(g *grove, start float64) error {
 			v[0], v[1], v[2] = float32(x), h+lift-float32(drop)-.85, -float32(z)
 			v[6], v[7] = mountain, lift
 			v[8], v[9], v[10], v[11] = 1, 1, 1, 1
-			if i > 0 && j > 0 {
+			if buildIndices && i > 0 && j > 0 {
 				a, b := uint32(k-width-1), uint32(k)
 				m.Indices = append(m.Indices, a, a+1, b, a, b, b-1)
 			}
@@ -69,6 +79,9 @@ func (a *atlas) mountains(g *grove, start float64) error {
 	}
 	atHeight := func(x, z int) float32 { return m.Vertices[(z*width+x)*12+1] }
 	for j := range rows {
+		if err := a.yieldTerrain(); err != nil {
+			return err
+		}
 		for i := range width {
 			l, r := atHeight(max(0, i-1), j), atHeight(min(width-1, i+1), j)
 			b, f := atHeight(i, max(0, j-1)), atHeight(i, min(rows-1, j+1))

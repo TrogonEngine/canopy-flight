@@ -20,7 +20,14 @@ func TestFlightLens(t *testing.T) {
 	}
 	f.paused = false
 	v.noMotion, v.noGrade, v.noDOF = true, true, true
-	if got := v.flightLens(f, 720, 3.2); got != (gfx.LensEffects{Origin: l.Origin}) {
+	if got := v.flightLens(f, 720, 3.2); got != (gfx.Lens{Origin: l.Origin}) {
 		t.Fatal("disabled lens must retain only the floating origin", got)
+	}
+}
+
+func TestCameraCutLastsOneFrame(t *testing.T) {
+	v := view{cameraCut: true}
+	if !v.flightLens(flight{}, 720, 3).Cut || v.flightLens(flight{}, 720, 3).Cut {
+		t.Fatal("a camera jump should clear history for just the first frame")
 	}
 }
