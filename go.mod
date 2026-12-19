@@ -5,7 +5,7 @@ go 1.27.1
 require (
 	github.com/go-gl/mathgl v1.2.0
 	github.com/trogonengine/core v0.1.0-alpha.5.0.20261218140124-f69366819e03
-	github.com/trogonengine/render v0.1.0-alpha.8.0.20261218232512-7da4399533ad
+	github.com/trogonengine/render v0.1.0-alpha.8.0.20261219013957-2b41f5efe625
 )
 
 require (

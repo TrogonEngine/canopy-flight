@@ -172,6 +172,7 @@ type ridgeStorage struct {
 }
 
 type region struct {
+	upload  *render.MeshUpload
 	recycle chan<- ridgeStorage
 	storage ridgeStorage
 	*grove
@@ -257,10 +258,49 @@ func (s *stream) start(a *atlas, l valley, n nursery, start float64) {
 		}
 	}()
 }
-func (s *stream) close() { s.cancel(); <-s.done }
+func (s *stream) close() {
+	s.cancel()
+	<-s.done
+	for i := range s.active {
+		if u := s.active[i].upload; u != nil {
+			u.Cancel()
+		}
+	}
+}
+
+// A prefetched ridge has seven strips of lead time. Validate it on a
+// separate frame, then transfer a bounded amount per frame. If the camera
+// catches up, finish before switching the visible ridge and its forest.
+func (g *region) stepHorizon(r *render.Renderer, urgent bool) error {
+	if g.upload == nil {
+		u, err := r.BeginMeshUpload(&g.horizon.MeshData)
+		if err != nil {
+			return err
+		}
+		g.upload = u
+		g.horizon = nil
+		if !urgent {
+			return nil
+		}
+	}
+	budget := 512 << 10
+	if urgent {
+		budget = math.MaxInt
+	}
+	id, err := g.upload.Step(budget)
+	if err != nil {
+		return err
+	}
+	if id != 0 {
+		g.horizonID = id
+		g.upload = nil
+	}
+	return nil
+}
 
 func (s *stream) load(v *view, d float64, wait bool) error {
 	window := terrainWindow.At(d)
+	loaded := false
 receive:
 	for len(s.active) == 0 || s.active[len(s.active)-1].number < window.Last {
 		var g *grove
@@ -287,10 +327,13 @@ receive:
 		}
 		reg := region{grove: g, groundID: v.upload(g.ground)}
 		if g.horizon != nil {
-			reg.horizonID = v.upload(g.horizon)
 			if g.shelf == nil {
 				reg.storage = ridgeStorage{mesh: g.horizon, trees: g.stands[:0]}
 				reg.recycle = s.recycled
+			}
+			if runtime.GOOS != "js" || wait || g.number <= window.Current {
+				reg.horizonID = v.upload(g.horizon)
+				g.horizon = nil
 			}
 		}
 		if v.err != nil {
@@ -327,18 +370,34 @@ receive:
 		}
 		reg.cell.ShadowLOD = true
 		reg.cell.PivotLOD = true
-		g.ground, g.horizon, g.near, g.far, g.grouped = nil, nil, nil, nil, nil
+		g.ground, g.near, g.far, g.grouped = nil, nil, nil, nil
+		loaded = true
 		s.active = append(s.active, reg)
 	}
 	for len(s.active) > 0 && s.active[0].number < window.First {
 		if err := v.r.DestroyMesh(s.active[0].groundID); err != nil {
 			return err
 		}
+		if u := s.active[0].upload; u != nil {
+			u.Cancel()
+		}
 		s.active[0] = region{}
 		s.active = s.active[1:]
 	}
 	for i := range s.active {
 		g := &s.active[i]
+		if g.horizon != nil || g.upload != nil {
+			urgent := wait || g.number <= window.Current
+			if loaded && !urgent {
+				continue
+			}
+			if err := g.stepHorizon(v.r, urgent); err != nil {
+				return err
+			}
+			if !urgent {
+				continue
+			}
+		}
 		if g.horizonID == 0 {
 			continue
 		}
