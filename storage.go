@@ -100,11 +100,12 @@ func (k tileKey) name() string { return fmt.Sprintf("terrarium-%d-%d-%d.png", zo
 // The flight corridor depends on its original great circle, absolute distance
 // and seed. Save those inputs instead of serializing generated meshes.
 type checkpoint struct {
-	Lat, Lon, Heading, Distance                         float64
-	Seed                                                uint64
-	Birds, Swarm                                        int
-	Clock, Alt, Side, Camera, Speed, Bank, Climb, Angle float32
-	Manual                                              bool
+	Lat, Lon, Heading, Distance                  float64
+	Seed                                         uint64
+	Birds, Swarm                                 int
+	Clock                                        float64
+	Alt, Side, Camera, Speed, Bank, Climb, Angle float32
+	Manual                                       bool
 }
 
 func flightPath() (string, error) {

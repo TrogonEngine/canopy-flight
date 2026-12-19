@@ -130,7 +130,7 @@ func BenchmarkMurmurationGPU(b *testing.B) {
 				p.Reset()
 				p.Frame = uint64(i + 1)
 				f := pose
-				f.clock = float32(i) / 60
+				f.clock = float64(i) / 60
 				if err := v.frame(&p, f, w, h, gfx.TargetOffscreen); err != nil {
 					b.Fatal(err)
 				}

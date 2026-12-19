@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"fmt"
 	"math"
+	"runtime"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core/contracts/gfx"
@@ -20,6 +21,7 @@ const birdProgram = "canopy.plumage"
 const program = "canopy.forest"
 
 type view struct {
+	cameraCut                bool
 	flockCamera              bool
 	swarm                    murmuration
 	overhead, midday         bool
@@ -61,6 +63,9 @@ func config() render.Config {
 }
 func (o options) rendererConfig() render.Config {
 	cfg := config()
+	// This scene uses shadow maps and screen-space AO. On WebAssembly,
+	// even a background BVH build would run on the frame thread.
+	cfg.DisableRayTracing = runtime.GOOS == "js"
 	cfg.GPUShadowCulling = o.swarm > 0
 	cfg.Upscaler = render.Upscaler(o.upscale)
 	if o.lowLatency {
@@ -164,7 +169,8 @@ func (v *view) setupBirds() error {
 var sunDirection = v3{-.49, -.36, 1}
 
 func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewTarget) error {
-	t, d := f.clock, f.distance
+	// Camera and formation rates are integer hundredths of a radian per second.
+	t, d := float32(math.Mod(f.clock, 100*tau)), f.distance
 	x := v.l.path(d) + f.side
 	ground := v.stream.ground(x, d)
 	floor := max(0, ground)
@@ -272,7 +278,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		weather.Clouds.ShadowStrength = .85
 	}
 	weather.Apply(&p.Environment, render.AtmosphereFrame{
-		GroundHeight: floor, Origin: [2]float64{0, -d}, Seconds: float64(t),
+		GroundHeight: floor, Origin: [2]float64{0, -d}, Seconds: f.clock,
 		NoClouds: v.noClouds, NoFog: v.noFog, NoHaze: v.noHaze,
 	})
 	if v.stream.hasSea || floor < 110 {
@@ -283,7 +289,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 				return err
 			}
 		}
-		ocean := render.OceanFrame{Seconds: float64(t), Center: v3{x, 0, 0}, Origin: [2]float64{0, -d}, Bed: func(east, z float32) float32 {
+		ocean := render.OceanFrame{Seconds: f.clock, Center: v3{x, 0, 0}, Origin: [2]float64{0, -d}, Bed: func(east, z float32) float32 {
 			depth := v.stream.ground(east, d-float64(z))
 			edge := clamp((max(abs(east), abs(z)-100)-65)/21, 0, 1)
 			if edge == 0 {
@@ -305,7 +311,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	if !watch {
 		v.flock(p, f, height)
 	}
-	v.swarm.appendTo(p, t, center)
+	v.swarm.appendTo(p, f.clock, center)
 	if watch {
 		return v.err
 	}
@@ -330,7 +336,8 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 // The chase camera tracks the trogon. Keep its wings inside the sharp
 // region and scale the lens footprint with the output resolution.
 func (v *view) flightLens(f flight, height uint32, focus float32) gfx.Lens {
-	var l gfx.Lens
+	l := gfx.Lens{Cut: v.cameraCut}
+	v.cameraCut = false
 	l.Origin[2] = -f.distance
 	if v.fast && (!v.noMotion || !v.noDOF) {
 		l.SamplePairs = 2

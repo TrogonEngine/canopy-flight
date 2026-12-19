@@ -152,10 +152,11 @@ func turnAngle(a, b, fraction float32) float32 {
 	return a + delta*fraction
 }
 
-func (s *murmuration) appendTo(p *gfx.FramePacket, t float32, center v3) {
+func (s *murmuration) appendTo(p *gfx.FramePacket, seconds float64, center v3) {
 	if len(s.chunks) == 0 {
 		return
 	}
+	t := float32(math.Mod(seconds, 100*tau))
 	var flow [flowSteps + 1]flowSlice
 	for i := range flow {
 		flow[i] = flowAt(t, 2*float32(i)/flowSteps-1)
@@ -172,7 +173,7 @@ func (s *murmuration) appendTo(p *gfx.FramePacket, t float32, center v3) {
 		bank := mix(f.bank, g.bank, fraction) + .19*c.depth
 		model := yaw(heading).Mul4(pitch(elevation)).Mul4(roll(bank))
 		model.SetCol(3, center.Add(offset).Vec4(1))
-		beat := t*c.rate + c.phase
+		beat := float32(math.Mod(seconds*float64(c.rate), tau)) + c.phase
 		drift := sin(t*1.54 + c.phase)
 		activity := .68 + .29*drift
 		weights := p.AddMorphs([]float32{activity * cos(beat), activity * sin(beat), drift})

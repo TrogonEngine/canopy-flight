@@ -144,7 +144,7 @@ func run(o options) error {
 	if o.png != "" || o.dir != "" || o.video != "" {
 		return capture(o)
 	}
-	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60})
+	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60, PreferCanvasFormat: true})
 	rp := render.NewPlugin(o.rendererConfig())
 	g := &game{o: o, f: initial(o)}
 	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
@@ -168,9 +168,10 @@ func run(o options) error {
 }
 
 type flight struct {
-	distance                                            float64
-	clock, alt, side, bank, climb, speed, camera, angle float32
-	swarming, paused, manual                            bool
+	distance                                     float64
+	clock                                        float64
+	alt, side, bank, climb, speed, camera, angle float32
+	swarming, paused, manual                     bool
 }
 
 func initial(o options) flight {
@@ -181,15 +182,16 @@ func initial(o options) flight {
 	if o.profile {
 		angle = 1.04
 	}
-	return flight{swarming: o.swarm > 0, camera: angle, angle: angle, distance: o.start, clock: float32(o.seconds), alt: cruise(float32(o.seconds), o.swarm > 0), speed: 9}
+	return flight{swarming: o.swarm > 0, camera: angle, angle: angle, distance: o.start, clock: o.seconds, alt: cruise(o.seconds, o.swarm > 0), speed: 9}
 }
 
 // A slow climb opens a view of the ridges before descending under the canopy.
-func cruise(t float32, swarming bool) float32 {
+func cruise(seconds float64, swarming bool) float32 {
 	if swarming {
 		return 46
 	}
 
+	t := float32(math.Mod(seconds, 23))
 	u := clamp((sin(t*tau/23-1.45)+.34)/1.27, 0, 1)
 	return 13.5 + 22*u*u*(3-2*u)
 }
@@ -202,7 +204,7 @@ func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) 
 		target = 18
 	}
 	f.speed = mix(f.speed, target, min(dt*3, 1))
-	f.clock += dt
+	f.clock += float64(dt)
 	f.distance = min(limit, f.distance+float64(dt*f.speed))
 	f.bank = mix(f.bank, turn, min(dt*4, 1))
 	f.climb = mix(f.climb, vertical, min(dt*4, 1))
@@ -219,7 +221,22 @@ func (f *flight) advance(dt, turn, vertical float32, boost bool, limit float64) 
 	f.camera = mix(f.camera, f.angle, min(dt*4, 1))
 }
 
+type controls struct {
+	turn, climb float32
+	boost       bool
+}
+
+// Sample the fractional tick with the same controls and terrain bound as
+// the fixed simulation. Only the presentation copy advances between ticks.
+func (f flight) sample(dt float32, c controls, limit float64) flight {
+	if dt > 0 {
+		f.advance(dt, c.turn, c.climb, c.boost, limit)
+	}
+	return f
+}
+
 type game struct {
+	input controls
 	core.BasePlugin
 	o   options
 	f   flight
@@ -239,6 +256,13 @@ func (g *game) Init(app *core.App) error {
 		}
 	}
 	g.v, g.err = newView(r, g.o)
+	if g.err == nil {
+		g.err = g.prepareBrowser(r)
+		if g.err != nil {
+			g.v.stream.close()
+			g.v = nil
+		}
+	}
 	return g.err
 }
 func (g *game) Shutdown(*core.App) error {
@@ -263,6 +287,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyB) {
+			g.v.cameraCut = true
 			g.v.overhead = !g.v.overhead
 		}
 		if press(platform.KeyH) {
@@ -290,6 +315,7 @@ func (g *game) Build(app *core.App) error {
 			g.f.paused = !g.f.paused
 		}
 		if press(platform.KeyC) {
+			g.v.cameraCut = g.v.cameraCut || g.v.overhead
 			g.v.overhead = false
 			switch g.f.angle {
 			case 0:
@@ -301,6 +327,7 @@ func (g *game) Build(app *core.App) error {
 			}
 		}
 		if press(platform.KeyR) {
+			g.v.cameraCut = true
 			g.v.overhead = false
 			g.f.side = 0
 			g.f.manual = false
@@ -319,7 +346,8 @@ func (g *game) Build(app *core.App) error {
 		if held(platform.KeyS) || held(platform.KeyDown) {
 			climb--
 		}
-		g.f.advance(1/float32(max(1, ctx.Time().TickRate)), turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift), g.v.stream.limit())
+		g.input = controls{turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift)}
+		g.f = g.f.sample(1/float32(max(1, ctx.Time().TickRate)), g.input, g.v.stream.limit())
 	}}); err != nil {
 		return err
 	}
@@ -333,8 +361,13 @@ func (g *game) Build(app *core.App) error {
 		if w <= 0 || h <= 0 {
 			return
 		}
-		if g.err = g.v.stream.load(g.v, g.f.distance, false); g.err == nil {
-			g.err = g.v.frame(pk.Back(), g.f, uint32(w), uint32(h), gfx.TargetSurface)
+		pose := g.f
+		if runtime.GOOS == "js" {
+			tm := ctx.Time()
+			pose = pose.sample(tm.Alpha/float32(max(1, tm.TickRate)), g.input, g.v.stream.limit())
+		}
+		if g.err = g.v.stream.load(g.v, pose.distance, false); g.err == nil {
+			g.err = g.v.frame(pk.Back(), pose, uint32(w), uint32(h), gfx.TargetSurface)
 		}
 		if g.err != nil {
 			app.RequestQuit()

@@ -3,6 +3,7 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/trogonengine/core/contracts/gfx"
 	"github.com/trogonengine/render"
@@ -47,6 +48,15 @@ func TestMurmurationChunks(t *testing.T) {
 		v.swarm.appendTo(&p, 0, v3{})
 		if p.Instances[0] != atStart || !slices.Equal(p.Morphs, startWeights) {
 			t.Fatal("pose depends on frame history")
+		}
+		// AllocsPerRun counts process-wide allocations. Finish the material's
+		// background pipeline compilation before measuring the warm frame.
+		deadline := time.Now().Add(10 * time.Second)
+		for !r.Pipelines().Settled() {
+			if time.Now().After(deadline) {
+				t.Fatal("swarm pipelines did not settle")
+			}
+			time.Sleep(time.Millisecond)
 		}
 		if got := testing.AllocsPerRun(5, func() { p.Reset(); v.swarm.appendTo(&p, 2, v3{}) }); got != 0 {
 			t.Fatalf("%d: %v allocations per warm frame", n, got)

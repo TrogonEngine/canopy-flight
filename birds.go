@@ -213,7 +213,7 @@ func birds(seed uint64, count int) []companion {
 }
 func (v *view) flock(p *gfx.FramePacket, f flight, h float32) {
 	clearance := max(h-v.stream.ground(v.l.path(f.distance), f.distance)-18, 0) * .25
-	t := f.clock
+	t := float32(math.Mod(f.clock, 100*tau))
 	// Nine groups share their heading and formation drift, independent of population.
 	type formation struct{ lead, across, rise, bank, heading float32 }
 	var groups [9]formation
@@ -243,7 +243,7 @@ func (v *view) flock(p *gfx.FramePacket, f flight, h float32) {
 		heading := group.heading + .18*sin(t+b.phase)
 		m := at(v3{x, altitude, -lead}).Mul4(yaw(heading)).Mul4(roll(bank)).Mul4(uniform(b.size))
 		energy := .08 + .61*clamp(1.3*sin(t*1.77+b.phase)+.4, 0, 1)
-		phase := t*b.rate + b.phase
+		phase := float32(math.Mod(f.clock*float64(b.rate), tau)) + b.phase
 		if lead > 32 {
 			pose := int(6.5 + 6*sin(phase)*energy/.69)
 			mat := v.birdMaterial(lead)
