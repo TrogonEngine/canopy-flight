@@ -1,0 +1,43 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  module:
+    if: github.event.repository.visibility == 'public'
+    uses: TrogonEngine/trogon/.github/workflows/module.yml@f27f5c7a7d9164b7823cfd1db53117ecc5a55b9e
+
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
+      GOWORK: 'off'
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build desktop executable
+        run: go build -o "$RUNNER_TEMP/canopy-flight" .
+      - name: Build browser bundle
+        run: |
+          sh web/build.sh
+          test -s web/canopy.wasm
+          test -s web/wasm_exec.js
+      - run: git diff --exit-code -- go.mod go.sum
