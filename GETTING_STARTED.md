@@ -81,6 +81,16 @@ Open [localhost:8080](http://localhost:8080) in a WebGPU browser with hardware a
 
 Tested in Chromium with hardware Vulkan. Headless software rendering produced a blank canvas. If WebGPU is unavailable, [watch the native flight](media/temporal.mp4).
 
+## Release
+
+To build archives and installers for Linux and Windows, commit your changes and run this from the repository, with the SDK checkout beside it.
+
+```sh
+python3 -B ../trogon/packaging/game.py build . ../canopy-flight-dist
+```
+
+The [release guide](https://github.com/TrogonEngine/trogon/blob/main/packaging/README.md) covers the settings in `release.json`.
+
 ## Upscaling and motion
 
 Use `go run . -offline -upscale fsr1 -low-latency` to render at 75% of each display dimension and reconstruct detail with AMD FSR 1. The low-latency option limits the GPU queue to one frame.
