@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/trogonengine/core"
@@ -25,6 +26,11 @@ type options struct {
 	swarm                                int
 	interpolate, lowLatency              bool
 	aa, upscale, tone                    string
+	hour                                 float64
+	hourSet                              bool
+	dayLength                            time.Duration
+	rain                                 float32
+	noAdaptive                           bool
 	noAirFilter                          bool
 	supersample, noCoverage, noSampleAir bool
 	overhead, midday, profile            bool
@@ -77,6 +83,14 @@ func main() {
 	flag.StringVar(&o.upscale, "upscale", "", "scene reconstruction at 75% resolution (temporal, fsr1 or bilinear)")
 	flag.StringVar(&o.tone, "tone", string(render.ToneAgX), "tone curve (agx or aces)")
 	flag.StringVar(&o.aa, "aa", "", "scene anti-aliasing (taa4x, taa, quality, spatial, msaa4x, fxaa, auto, off). Defaults to taa4x, fxaa with -fast, off with -supersample")
+	flag.Func("hour", "local hour from 0 to 24 (default the light of the starting place)", func(s string) (err error) {
+		o.hour, err = strconv.ParseFloat(s, 64)
+		o.hourSet = true
+		return err
+	})
+	flag.DurationVar(&o.dayLength, "day-length", 0, "run a full day in this time, such as 4m (0 stops the clock)")
+	rain := flag.Float64("rain", 0, "rain from 0 to 1")
+	flag.BoolVar(&o.noAdaptive, "no-adaptive", false, "keep the resolution fixed when the GPU falls behind")
 	flag.BoolVar(&o.noAirFilter, "no-air-filter", false, "disable depth-aware spatial and temporal filtering of reduced atmosphere")
 	flag.BoolVar(&o.noSampleAir, "no-sample-air", false, "use one atmosphere depth per pixel at MSAA edges")
 	flag.BoolVar(&o.noCoverage, "no-coverage", false, "use whole-pixel leaf cutouts and detail fades with MSAA")
@@ -101,6 +115,7 @@ func main() {
 	flag.IntVar(&o.fps, "fps", 30, "sequence frame rate")
 	flag.DurationVar(&o.duration, "duration", 0, "automatic window close delay")
 	flag.Parse()
+	o.rain = float32(*rain)
 	if err := run(o); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -147,12 +162,15 @@ func run(o options) error {
 	if !(math.Abs(o.lat) <= 85 && math.Abs(o.lon) <= 180 && math.Abs(o.bearing) < 1e6 && math.Abs(o.start) < 1e10 && o.seconds >= 0 && o.seconds < 1e7) || o.birds < 0 || o.birds > 10000 || o.w <= 0 || o.h <= 0 || o.w > 8192 || o.h > 8192 || o.frames <= 0 || o.fps <= 0 || o.fps > 240 {
 		return fmt.Errorf("invalid route, population or output size")
 	}
+	if !(o.hour >= 0 && o.hour <= 24) || !(o.rain >= 0 && o.rain <= 1) || o.dayLength < 0 || o.dayLength > 0 && o.dayLength < 10*time.Second {
+		return fmt.Errorf("-hour must be from 0 to 24, -rain from 0 to 1 and -day-length at least 10s")
+	}
 	o.start += o.seconds * 9
 	if o.png != "" || o.dir != "" || o.video != "" {
 		return capture(o)
 	}
 	win := window.New(window.Config{Title: "Canopy Flight   /   Trogon Engine", Width: o.w, Height: o.h, MaxFPS: 60, PreferCanvasFormat: true})
-	rp := render.NewPlugin(o.rendererConfig())
+	rp := render.NewPlugin(o.windowConfig())
 	g := &game{o: o, f: initial(o)}
 	app := core.NewApp(win, wgpu.NewPlugin(wgpu.Config{}), rp, g)
 	if o.duration > 0 {
@@ -262,6 +280,10 @@ func (g *game) Init(app *core.App) error {
 			return err
 		}
 	}
+	if g.o.windowConfig().AdaptiveFrameBudget > 0 {
+		// A change of resolution must not wait for a shader.
+		r.PrewarmSettings()
+	}
 	g.v, g.err = newView(r, g.o)
 	if g.err == nil {
 		g.err = g.prepareBrowser(r)
@@ -299,6 +321,12 @@ func (g *game) Build(app *core.App) error {
 		}
 		if press(platform.KeyH) {
 			g.v.midday = !g.v.midday
+		}
+		if press(platform.KeyN) {
+			g.v.climate.nextHour()
+		}
+		if press(platform.KeyT) {
+			g.v.climate.nextRain()
 		}
 		if press(platform.KeyV) {
 			g.v.noFog = !g.v.noFog
@@ -354,7 +382,11 @@ func (g *game) Build(app *core.App) error {
 			climb--
 		}
 		g.input = controls{turn, climb, held(platform.KeySpace) || held(platform.KeyLeftShift)}
-		g.f = g.f.sample(1/float32(max(1, ctx.Time().TickRate)), g.input, g.v.stream.limit())
+		dt := 1 / float32(max(1, ctx.Time().TickRate))
+		g.f = g.f.sample(dt, g.input, g.v.stream.limit())
+		if !g.f.paused {
+			g.v.climate.advance(dt)
+		}
 	}}); err != nil {
 		return err
 	}
@@ -496,6 +528,7 @@ func capture(o options) (result error) {
 		}
 		if i+1 < count {
 			f.advance(1/float32(o.fps), 0, 0, false, v.stream.limit())
+			v.climate.advance(1 / float32(o.fps))
 		}
 	}
 	if o.autosave {

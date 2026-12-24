@@ -91,7 +91,21 @@ python3 -B ../trogon/packaging/game.py build . ../canopy-flight-dist
 
 The [release guide](https://github.com/TrogonEngine/trogon/blob/main/packaging/README.md) covers the settings in `release.json`.
 
+## Time of day and rain
+
+Press **N** to move on to noon, sunset, night, dawn and morning. Press **T** for light rain, heavy rain and a dry sky. You can also choose both at startup, or let a whole day pass during the flight.
+
+```sh
+go run . -offline -hour 18
+go run . -offline -hour 21.5 -rain 0.5
+go run . -offline -hour 5 -day-length 4m
+```
+
+The sun, sky, mist, sea and forest follow the hour, with moonlight and stars at night. Rain dims the sun, thickens the clouds and mist, wets the leaves and ripples the sea. It falls through leaves, because the drops do not test for shelter. Without `-hour` the flight starts in the light of its route. Heavy rain adds about 1.4 ms per frame at 1920 x 1080 on an RTX 3070 Ti.
+
 ## Upscaling and motion
+
+The game window lowers its resolution to 75% or 50% of each dimension when the GPU cannot keep up with 60 frames per second, and raises it again when there is time to spare. Use `-no-adaptive` to keep it fixed. PNG and video captures never change resolution.
 
 Use `-upscale temporal` for a higher frame rate. The engine renders 75% of each display dimension and rebuilds the full size from earlier frames. At 1920 x 1080 on an RTX 3070 Ti this takes about a quarter to a third off the frame time. Wing edges look rougher while they move, so it is off by default. It needs `-aa taa` or `-aa taa4x`, the default.
 

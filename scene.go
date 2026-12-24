@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/trogonengine/core/contracts/gfx"
@@ -28,6 +29,8 @@ type view struct {
 	trees                    nursery
 	noAO, noShadows          bool
 	agx                      bool
+	climate                  climate
+	drops                    gfx.FramePacket
 	noWind, noClouds         bool
 	cloudShadows             bool
 	wood, plumage, flockMat  gfx.MaterialID
@@ -105,13 +108,24 @@ func (o options) rendererConfig() render.Config {
 	return cfg
 }
 
+// windowConfig lowers the resolution in steps when the GPU misses 60 frames
+// per second. Temporal AA rebuilds the full size, so other modes stay fixed.
+func (o options) windowConfig() render.Config {
+	cfg := o.rendererConfig()
+	temporal := cfg.AntiAliasing == render.AATemporal || cfg.AntiAliasing == render.AATemporal4x
+	if temporal && !o.noAdaptive && cfg.Upscaler == "" && runtime.GOOS != "js" {
+		cfg.AdaptiveFrameBudget = time.Second / 60
+	}
+	return cfg
+}
+
 func newView(r *render.Renderer, o options) (*view, error) {
 	v := &view{
 		flockCamera: o.flockCamera,
 		overhead:    o.overhead, midday: o.midday,
 		noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade,
 		noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, cloudShadows: o.cloudShadows,
-		agx: r.ToneCurve() == render.ToneAgX, noAO: o.noAO, noFog: o.noFog, noHaze: o.noHaze, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
+		agx: r.ToneCurve() == render.ToneAgX, climate: newClimate(o), noAO: o.noAO, noFog: o.noFog, noHaze: o.noHaze, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
 		r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds),
 	}
 	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK", "LEAF_RELIEF")); err != nil {
@@ -294,6 +308,7 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	if v.cloudShadows && !v.noShadows {
 		weather.Clouds.ShadowStrength = .85
 	}
+	v.light(p, &weather)
 	weather.Apply(&p.Environment, render.AtmosphereFrame{
 		GroundHeight: floor, Origin: [2]float64{0, -d}, Seconds: f.clock,
 		NoClouds: v.noClouds, NoFog: v.noFog, NoHaze: v.noHaze,
@@ -323,6 +338,9 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 		}
 	}
 	if err := v.landscape(p, d); err != nil {
+		return err
+	}
+	if err := v.rainfall(p, f, eye); err != nil {
 		return err
 	}
 	if !watch {

@@ -32,6 +32,9 @@ func BenchmarkFlightFrame(b *testing.B) {
 		noSampleAir: os.Getenv("CANOPY_NO_SAMPLE_AIR") == "1",
 		noAirFilter: os.Getenv("CANOPY_NO_AIR_FILTER") == "1",
 	}
+	if os.Getenv("CANOPY_RAIN") == "1" {
+		o.rain = 1
+	}
 	r, err := render.New(dev, o.rendererConfig())
 	if err != nil {
 		b.Fatal(err)
