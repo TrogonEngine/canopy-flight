@@ -18,6 +18,8 @@ func TestFlightSampling(t *testing.T) {
 		{options{aa: "taa"}, render.AATemporal, 0},
 		{options{aa: "quality"}, render.AAQuality, 0},
 		{options{fast: true}, render.AAFXAA, .75},
+		{options{upscale: "temporal"}, render.AATemporal4x, .75},
+		{options{upscale: "temporal", aa: "taa"}, render.AATemporal, .75},
 		{options{fast: true, aa: "spatial"}, render.AASpatial, .75},
 		{options{supersample: true}, render.AAOff, 2},
 		{options{supersample: true, aa: "spatial"}, render.AASpatial, 2},
@@ -67,5 +69,32 @@ func TestMotionOptions(t *testing.T) {
 		if err := run(o); err == nil || err.Error() != "-interpolate requires -output and -aa taa or taa4x" {
 			t.Fatalf("interpolation options %+v returned %v", o, err)
 		}
+	}
+}
+
+func TestTemporalUpscaleOptions(t *testing.T) {
+	if cfg := (options{upscale: "temporal"}).rendererConfig(); cfg.Upscaler != "" {
+		t.Fatalf("spatial upscaler %q on top of temporal reconstruction", cfg.Upscaler)
+	}
+	for _, o := range []options{{fast: true}, {supersample: true}, {supersample: true, aa: "taa"}, {aa: "quality"}} {
+		o.upscale = "temporal"
+		if err := run(o); err == nil || err.Error() != "-upscale temporal requires -aa taa or taa4x without -supersample" {
+			t.Fatalf("temporal upscaling with %+v returned %v", o, err)
+		}
+	}
+}
+
+func TestToneCurves(t *testing.T) {
+	for tone, want := range map[string]render.ToneCurve{"": render.ToneAgX, "agx": render.ToneAgX, "aces": render.ToneACES} {
+		if got := (options{tone: tone}).rendererConfig().ToneCurve; got != want {
+			t.Errorf("tone %q selects %q", tone, got)
+		}
+	}
+	aces, agx := (&view{}).flightLens(flight{}, 720, 2), (&view{agx: true}).flightLens(flight{}, 720, 2)
+	if agx.Contrast <= aces.Contrast || agx.Vibrance <= aces.Vibrance {
+		t.Fatalf("AgX lens %+v lacks the grade that offsets its softer curve, ACES has %+v", agx, aces)
+	}
+	if plain := (&view{agx: true, noGrade: true}).flightLens(flight{}, 720, 2); plain.Contrast != 0 || plain.Vibrance != 0 {
+		t.Fatal("-no-grade kept the AgX grade", plain)
 	}
 }

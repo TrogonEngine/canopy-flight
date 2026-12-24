@@ -26,17 +26,24 @@ func BenchmarkFlightFrame(b *testing.B) {
 	o := options{
 		lat: startLat, lon: startLon, bearing: 8, seed: 17, birds: 135, offline: true,
 		aa: os.Getenv("CANOPY_AA"), fast: os.Getenv("CANOPY_FAST") == "1",
+		upscale: os.Getenv("CANOPY_UPSCALE"), tone: os.Getenv("CANOPY_TONE"),
 		fullAir:     os.Getenv("CANOPY_FULL_AIR") == "1",
 		noCoverage:  os.Getenv("CANOPY_NO_COVERAGE") == "1",
 		noSampleAir: os.Getenv("CANOPY_NO_SAMPLE_AIR") == "1",
 		noAirFilter: os.Getenv("CANOPY_NO_AIR_FILTER") == "1",
+	}
+	if os.Getenv("CANOPY_RAIN") == "1" {
+		o.rain = 1
 	}
 	r, err := render.New(dev, o.rendererConfig())
 	if err != nil {
 		b.Fatal(err)
 	}
 	defer r.Close()
-	const w, h = 960, 540
+	w, h := uint32(960), uint32(540)
+	if os.Getenv("CANOPY_1080P") == "1" {
+		w, h = 1920, 1080
+	}
 	v, err := newView(r, o)
 	if err != nil {
 		b.Fatal(err)
