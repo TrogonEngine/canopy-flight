@@ -93,6 +93,12 @@ The [release guide](https://github.com/TrogonEngine/trogon/blob/main/packaging/R
 
 ## Upscaling and motion
 
+Use `-upscale temporal` for a higher frame rate. The engine renders 75% of each display dimension and rebuilds the full size from earlier frames. At 1920 x 1080 on an RTX 3070 Ti this takes about a quarter to a third off the frame time. Wing edges look rougher while they move, so it is off by default. It needs `-aa taa` or `-aa taa4x`, the default.
+
+```sh
+go run . -offline -upscale temporal
+```
+
 Use `go run . -offline -upscale fsr1 -low-latency` to render at 75% of each display dimension and reconstruct detail with AMD FSR 1. The low-latency option limits the GPU queue to one frame.
 
 Temporal AA tracks individual bird parts as they move. To export a one-second sequence with a GPU-generated midpoint between each pair of rendered frames, choose a fresh output directory.
@@ -110,6 +116,8 @@ The [tree guide](TREES.md) covers procedural branches, imported tree models and 
 The default `-aa taa4x` combines four geometry samples per pixel with TrogonEngine’s eight-position temporal filter. The first frame of a flight or camera cut uses a centred spatial sample, so a single PNG cannot show accumulation. Watch fine leaves against the mist and the wing tips in motion. Fast independent movement can still leave short trails.
 
 Use `-aa taa` for temporal AA with one geometry sample. The software backend chooses this automatically for `taa4x`. Use `-aa quality` or `-aa spatial` to disable scene history with four or one geometry samples respectively on Vulkan. Other choices are `fxaa`, `msaa4x`, `auto` and `off`. The `-fast` and `-supersample` modes still default to `fxaa` and `off`.
+
+Colours go through the AgX tone curve, which keeps the hue of the sunlit mist instead of bleaching it to white. The demo adds contrast, colour and exposure to keep the forest deep. Use `-tone aces` for the earlier look.
 
 Use `-no-air-filter` to disable fog smoothing and history, `-no-sample-air` for one fog depth per pixel, or `-no-coverage` for whole-pixel leaf masks.
 

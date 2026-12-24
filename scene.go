@@ -27,6 +27,7 @@ type view struct {
 	overhead, midday         bool
 	trees                    nursery
 	noAO, noShadows          bool
+	agx                      bool
 	noWind, noClouds         bool
 	cloudShadows             bool
 	wood, plumage, flockMat  gfx.MaterialID
@@ -58,6 +59,9 @@ func (v *view) upload(g *geometry) gfx.MeshID {
 func (v *view) instance(id gfx.MeshID, t matrix, c v3) gfx.Instance {
 	return gfx.Instance{Mesh: id, Material: v.material, Transform: t, Color: c.Vec4(1)}
 }
+
+const upscaleTemporal = "temporal"
+
 func config() render.Config {
 	return render.Config{SeparateShadowCasters: true, AntiAliasing: render.AAQuality, SampleCoverage: true, SampleAtmosphere: true, ShadowSize: 1536, ProbeSize: 16, RigidShaders: []string{program, birdProgram}}
 }
@@ -67,7 +71,13 @@ func (o options) rendererConfig() render.Config {
 	// even a background BVH build would run on the frame thread.
 	cfg.DisableRayTracing = runtime.GOOS == "js"
 	cfg.GPUShadowCulling = o.swarm > 0
-	cfg.Upscaler = render.Upscaler(o.upscale)
+	cfg.ToneCurve = render.ToneCurve(o.tone)
+	if o.tone == "" {
+		cfg.ToneCurve = render.ToneAgX
+	}
+	if o.upscale != upscaleTemporal {
+		cfg.Upscaler = render.Upscaler(o.upscale)
+	}
 	if o.lowLatency {
 		cfg.FramesInFlight = 1
 	}
@@ -77,6 +87,10 @@ func (o options) rendererConfig() render.Config {
 		cfg.ResolutionScale = .75
 		cfg.ShadowSize = 768
 		cfg.Cascades = 2
+	}
+	if o.upscale == upscaleTemporal {
+		// Temporal AA rebuilds the output size from jittered smaller frames.
+		cfg.ResolutionScale = .75
 	}
 	if o.supersample {
 		cfg.ResolutionScale = 2
@@ -97,7 +111,7 @@ func newView(r *render.Renderer, o options) (*view, error) {
 		overhead:    o.overhead, midday: o.midday,
 		noMotion: o.noMotion, noDOF: o.noDOF, noGrade: o.noGrade,
 		noWind: o.noWind, noClouds: o.noClouds, noShadows: o.noShadows, cloudShadows: o.cloudShadows,
-		noAO: o.noAO, noFog: o.noFog, noHaze: o.noHaze, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
+		agx: r.ToneCurve() == render.ToneAgX, noAO: o.noAO, noFog: o.noFog, noHaze: o.noHaze, noRays: o.noRays, fullAir: o.fullAir, fast: o.fast,
 		r: r, l: landscape(o.seed), friends: birds(o.seed, o.birds),
 	}
 	if err := r.RegisterShader(r.MaterialProgram(program, shader, "ALPHA_MASK", "LEAF_RELIEF")); err != nil {
@@ -221,6 +235,9 @@ func (v *view) frame(p *gfx.FramePacket, f flight, w, h uint32, target gfx.ViewT
 	}
 	p.Views = append(p.Views, gfx.View{Width: w, Height: h, Target: target, Lens: v.flightLens(f, h, distance), View: view, Proj: gfx.PerspectiveReverseZ(fov, float32(w)/float32(h), .053)})
 	p.Environment = gfx.Environment{NoAO: v.noAO, AO: gfx.AmbientOcclusion{Radius: 1.42, Strength: 1.6, Bias: .029}, Bloom: .068}
+	if v.agx {
+		p.Environment.Exposure = 1.5
+	}
 	p.Sun = gfx.DirectionalLight{Color: white, Ambient: .2, Direction: sunDirection, Shadows: !v.noShadows, ShadowDistance: 96}
 	if v.coastal {
 		p.Sun.Direction = v3{.22, -.81, -1}
@@ -353,6 +370,11 @@ func (v *view) flightLens(f flight, height uint32, focus float32) gfx.Lens {
 	}
 	if !v.noGrade {
 		l.Vignette, l.Contrast, l.Vibrance = .18, .12, .08
+		if v.agx {
+			// AgX is flatter than ACES. Restore the depth of the forest
+			// while keeping its gentle roll-off in the sunlit mist.
+			l.Contrast, l.Vibrance = .9, .36
+		}
 	}
 	return l
 }

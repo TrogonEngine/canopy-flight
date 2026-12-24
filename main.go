@@ -24,7 +24,7 @@ type options struct {
 	flockCamera                          bool
 	swarm                                int
 	interpolate, lowLatency              bool
-	aa, upscale                          string
+	aa, upscale, tone                    string
 	noAirFilter                          bool
 	supersample, noCoverage, noSampleAir bool
 	overhead, midday, profile            bool
@@ -74,7 +74,8 @@ func main() {
 	flag.BoolVar(&o.supersample, "supersample", false, "shade a 2x2 grid per pixel for high quality captures (expensive)")
 	flag.BoolVar(&o.lowLatency, "low-latency", false, "limit the renderer to one outstanding GPU frame")
 	flag.BoolVar(&o.interpolate, "interpolate", false, "insert GPU midpoint images in temporal AA sequences (2N-1 PNGs)")
-	flag.StringVar(&o.upscale, "upscale", "", "scene reconstruction (bilinear or fsr1 at 75% resolution)")
+	flag.StringVar(&o.upscale, "upscale", "", "scene reconstruction at 75% resolution (temporal, fsr1 or bilinear)")
+	flag.StringVar(&o.tone, "tone", string(render.ToneAgX), "tone curve (agx or aces)")
 	flag.StringVar(&o.aa, "aa", "", "scene anti-aliasing (taa4x, taa, quality, spatial, msaa4x, fxaa, auto, off). Defaults to taa4x, fxaa with -fast, off with -supersample")
 	flag.BoolVar(&o.noAirFilter, "no-air-filter", false, "disable depth-aware spatial and temporal filtering of reduced atmosphere")
 	flag.BoolVar(&o.noSampleAir, "no-sample-air", false, "use one atmosphere depth per pixel at MSAA edges")
@@ -116,6 +117,12 @@ func run(o options) error {
 	}
 	if o.fast && o.supersample {
 		return fmt.Errorf("choose either -fast or -supersample")
+	}
+	if o.upscale == upscaleTemporal {
+		mode := o.rendererConfig().AntiAliasing
+		if o.supersample || mode != render.AATemporal && mode != render.AATemporal4x {
+			return fmt.Errorf("-upscale temporal requires -aa taa or taa4x without -supersample")
+		}
 	}
 	if o.interpolate {
 		mode := o.rendererConfig().AntiAliasing
