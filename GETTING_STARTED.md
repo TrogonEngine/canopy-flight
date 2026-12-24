@@ -83,7 +83,7 @@ Tested in Chromium with hardware Vulkan. Headless software rendering produced a 
 
 ## Release
 
-To build archives and installers for Linux and Windows, commit your changes and run this from the repository, with the SDK checkout beside it.
+Push a tag such as `v0.2.0` to publish Linux and Windows archives and installers on its GitHub release. To build the same files locally, commit your changes and run this from the repository, with the SDK checkout beside it.
 
 ```sh
 python3 -B ../trogon/packaging/game.py build . ../canopy-flight-dist
