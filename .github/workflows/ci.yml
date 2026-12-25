@@ -16,7 +16,7 @@ concurrency:
 jobs:
   module:
     if: github.event.repository.visibility == 'public'
-    uses: TrogonEngine/trogon/.github/workflows/module.yml@f27f5c7a7d9164b7823cfd1db53117ecc5a55b9e
+    uses: TrogonEngine/trogon/.github/workflows/module.yml@0483e5dfb9491b170fc65e964a42875480581eb0
 
   build:
     runs-on: ubuntu-24.04
