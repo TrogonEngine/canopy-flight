@@ -1,6 +1,6 @@
 package main
 
-import "github.com/trogonengine/core/contracts/gfx"
+import "github.com/trogonengine/trogon/core/contracts/gfx"
 
 // Bake branch shadows and overlapping sprays once. Leaf-sized holes merge
 // in the mip chain, leaving the outline of each bough visible at distance.

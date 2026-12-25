@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/trogonengine/core/contracts/gfx"
-	"github.com/trogonengine/render"
+	"github.com/trogonengine/trogon/core/contracts/gfx"
+	"github.com/trogonengine/trogon/render"
 )
 
 // The horizon overlaps the streamed terrain. Near a coast, keep a matching

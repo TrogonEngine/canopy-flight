@@ -3,8 +3,8 @@ package main
 import (
 	"math"
 
-	"github.com/trogonengine/core/contracts/gfx"
-	"github.com/trogonengine/render"
+	"github.com/trogonengine/trogon/core/contracts/gfx"
+	"github.com/trogonengine/trogon/render"
 )
 
 // Paint one reusable branch in local UV space. Each stroke has a tapered
