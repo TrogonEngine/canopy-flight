@@ -3,8 +3,8 @@ package main
 import (
 	"syscall/js"
 
-	"github.com/trogonengine/core/contracts/gfx"
-	"github.com/trogonengine/render"
+	"github.com/trogonengine/trogon/core/contracts/gfx"
+	"github.com/trogonengine/trogon/render"
 )
 
 // Keep first-use GPU compilation behind the loading image. Do not advance

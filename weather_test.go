@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trogonengine/core/contracts/gfx"
-	"github.com/trogonengine/render"
+	"github.com/trogonengine/trogon/core/contracts/gfx"
+	"github.com/trogonengine/trogon/render"
 )
 
 func TestDayIsContinuous(t *testing.T) {

@@ -3,7 +3,7 @@ package main
 import (
 	"math"
 
-	"github.com/trogonengine/render"
+	"github.com/trogonengine/trogon/render"
 )
 
 func ramp(a, b, x float32) float32 {
