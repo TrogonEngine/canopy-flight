@@ -16,7 +16,7 @@ concurrency:
 jobs:
   module:
     if: github.event.repository.visibility == 'public'
-    uses: TrogonEngine/trogon/.github/workflows/module.yml@0483e5dfb9491b170fc65e964a42875480581eb0
+    uses: TrogonEngine/trogon/.github/workflows/module.yml@5432a6aec4d305060dfb3ffcd58a2ec3db1d1695
 
   build:
     runs-on: ubuntu-24.04
@@ -33,6 +33,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Build Trogon Go from pinned source
+        uses: TrogonEngine/trogon-go/trogon@236ccc7ed9e2e141f4d59c4b33043469541f84d8
       - name: Build desktop executable
         run: go build -o "$RUNNER_TEMP/canopy-flight" .
       - name: Build browser bundle
