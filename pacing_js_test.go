@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trogonengine/render"
+	"github.com/trogonengine/trogon/render"
 )
 
 func TestBrowserQualityPacing(t *testing.T) {
